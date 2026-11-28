@@ -28,3 +28,9 @@ def officers():
         if person:
             found.append(person)
     return found
+
+
+@register.simple_tag
+def pending_project_count():
+    """How many submitted projects are still waiting for an admin to approve them."""
+    return Project.objects.filter(is_approved=False).count()
