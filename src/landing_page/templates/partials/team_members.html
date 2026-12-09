@@ -1,0 +1,230 @@
+{% load bootstrap_extras %}
+<style>
+    /* Team rows: faded rows sit below the real ones and fade out toward the bottom */
+    .team-row { transition: opacity 0.25s ease; }
+    .team-row.is-faded { opacity: var(--fade, 0.4); }
+    .team-row.is-faded:hover,
+    .team-row.is-faded:focus-within { opacity: 1; }
+</style>
+
+{{ member_formset.management_form }}
+{% for error in member_formset.non_form_errors %}<div class="text-danger small mb-2">{{ error }}</div>{% endfor %}
+<div id="team-members">
+    {% for member_form in member_formset %}
+        <div class="team-row row g-2 mb-2 align-items-start {% if member_form.instance.pk or forloop.first %}is-default{% else %}is-faded{% endif %}" data-row>
+            {% for hidden in member_form.hidden_fields %}{{ hidden }}{% endfor %}
+            <div class="{% if member_formset.can_delete %}col-sm-5{% else %}col-sm-6{% endif %}">
+                {{ member_form.person|add_class:"form-select" }}
+                {% for error in member_form.person.errors %}<div class="text-danger small mt-1">{{ error }}</div>{% endfor %}
+            </div>
+            <div class="{% if member_formset.can_delete %}col-sm-5{% else %}col-sm-6{% endif %}">
+                {{ member_form.role|add_class:"form-select" }}
+                {% for error in member_form.role.errors %}<div class="text-danger small mt-1">{{ error }}</div>{% endfor %}
+            </div>
+            {% if member_formset.can_delete %}
+                <div class="col-sm-2">
+                    {% if member_form.instance.pk %}
+                        <div class="form-check mt-2">
+                            {{ member_form.DELETE|add_class:"form-check-input" }}
+                            <label class="form-check-label small" for="{{ member_form.DELETE.id_for_label }}">Remove</label>
+                        </div>
+                    {% endif %}
+                </div>
+            {% endif %}
+        </div>
+    {% endfor %}
+</div>
+
+<template id="member-row-template">
+    <div class="team-row row g-2 mb-2 is-faded" data-row>
+        {% for hidden in member_formset.empty_form.hidden_fields %}{{ hidden }}{% endfor %}
+        <div class="{% if member_formset.can_delete %}col-sm-5{% else %}col-sm-6{% endif %}">{{ member_formset.empty_form.person|add_class:"form-select" }}</div>
+        <div class="{% if member_formset.can_delete %}col-sm-5{% else %}col-sm-6{% endif %}">{{ member_formset.empty_form.role|add_class:"form-select" }}</div>
+        {% if member_formset.can_delete %}<div class="col-sm-2"></div>{% endif %}
+    </div>
+</template>
+
+<script>
+    (function () {
+        var list = document.getElementById('team-members');
+        var total = document.getElementById('id_members-TOTAL_FORMS');
+        var template = document.getElementById('member-row-template');
+        if (!list || !total || !template) return;
+
+        // how see-through each faded row is, from the top one down
+        var FADES = [0.6, 0.35, 0.15];
+
+        // each person dropdown becomes a searchable list; the hidden <select> underneath is what gets submitted
+        function enhance(row) {
+            var select = row.querySelector('select[name$="-person"]');
+            if (!select || select.dataset.enhanced) return;
+            select.dataset.enhanced = '1';
+
+            var picker = document.createElement('div');
+            picker.className = 'dropdown';
+
+            var toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'form-select text-start';
+            toggle.setAttribute('data-bs-toggle', 'dropdown');
+            toggle.setAttribute('data-bs-auto-close', 'outside');
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = select.options[select.selectedIndex].text;
+
+            var menu = document.createElement('div');
+            menu.className = 'dropdown-menu w-100 p-2';
+
+            var search = document.createElement('input');
+            search.type = 'text';
+            search.className = 'form-control form-control-sm mb-2';
+            search.placeholder = 'Search people...';
+            search.autocomplete = 'off';
+
+            var results = document.createElement('div');
+            results.style.maxHeight = '14rem';
+            results.style.overflowY = 'auto';
+
+            var none = document.createElement('div');
+            none.className = 'dropdown-item-text text-secondary small d-none';
+            none.textContent = 'No matching people';
+
+            function visibleItems() {
+                return Array.prototype.filter.call(results.querySelectorAll('.dropdown-item'), function (item) {
+                    return !item.classList.contains('d-none');
+                });
+            }
+
+            function filter() {
+                var query = search.value.trim().toLowerCase();
+                var shown = 0;
+                Array.prototype.forEach.call(results.querySelectorAll('.dropdown-item'), function (item) {
+                    var isBlank = item.dataset.value === '';
+                    var show = query === '' || (!isBlank && item.textContent.toLowerCase().indexOf(query) !== -1);
+                    item.classList.toggle('d-none', !show);
+                    if (show && !isBlank) shown++;
+                });
+                none.classList.toggle('d-none', query === '' || shown > 0);
+            }
+
+            function choose(item) {
+                select.value = item.dataset.value;
+                toggle.textContent = item.textContent;
+                Array.prototype.forEach.call(results.querySelectorAll('.dropdown-item'), function (other) {
+                    other.classList.toggle('active', other === item);
+                });
+                if (window.bootstrap) bootstrap.Dropdown.getOrCreateInstance(toggle).hide();
+            }
+
+            Array.prototype.forEach.call(select.options, function (option) {
+                var item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'dropdown-item' + (option.selected && option.value ? ' active' : '');
+                item.textContent = option.text;
+                item.dataset.value = option.value;
+                item.addEventListener('click', function () { choose(item); });
+                results.appendChild(item);
+            });
+
+            search.addEventListener('input', filter);
+            search.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter') {
+                    // never submit the form from here; pick the first match instead
+                    event.preventDefault();
+                    var first = visibleItems().filter(function (item) { return item.dataset.value !== ''; })[0];
+                    if (first) choose(first);
+                } else if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    var next = visibleItems()[0];
+                    if (next) next.focus();
+                }
+            });
+            picker.addEventListener('shown.bs.dropdown', function () {
+                search.value = '';
+                filter();
+                search.focus();
+            });
+
+            menu.appendChild(search);
+            menu.appendChild(results);
+            menu.appendChild(none);
+            picker.appendChild(toggle);
+            picker.appendChild(menu);
+
+            select.classList.add('d-none');
+            select.parentNode.insertBefore(picker, select);
+        }
+        rows().forEach(enhance);
+
+        function rows() { return Array.prototype.slice.call(list.querySelectorAll('[data-row]')); }
+
+        function hasContent(row) {
+            var name = row.querySelector('select[name$="-person"]');
+            var role = row.querySelector('select[name$="-role"]');
+            return (name && name.value !== '')
+                || (role && role.value !== 'Member')
+                || row.querySelector('.text-danger') !== null;
+        }
+
+        // only one row may be the leader: once chosen, "Leader" is disabled in every other row
+        function syncLeader() {
+            var selects = Array.prototype.slice.call(list.querySelectorAll('select[name$="-role"]'));
+            var leader = selects.filter(function (select) { return select.value === 'Leader'; })[0];
+            selects.forEach(function (select) {
+                Array.prototype.forEach.call(select.options, function (option) {
+                    if (option.value === 'Leader') option.disabled = !!leader && select !== leader;
+                });
+            });
+        }
+
+        function addFadedRow() {
+            var index = parseInt(total.value, 10);
+            var holder = document.createElement('div');
+            holder.innerHTML = template.innerHTML.replace(/__prefix__/g, index).trim();
+            var newRow = holder.firstElementChild;
+            list.appendChild(newRow);
+            enhance(newRow);
+            total.value = index + 1;
+        }
+
+        function refresh() {
+            while (list.querySelectorAll('.is-faded').length < FADES.length) addFadedRow();
+            list.querySelectorAll('.is-faded').forEach(function (row, i) {
+                if (i < FADES.length) {
+                    row.classList.remove('d-none');
+                    row.style.setProperty('--fade', FADES[i]);
+                } else {
+                    row.classList.add('d-none');
+                }
+            });
+        }
+
+        function activate(row) {
+            if (!row.classList.contains('is-faded')) return;
+            row.classList.remove('is-faded');
+            row.classList.add('is-active');
+            refresh();
+            syncLeader();
+        }
+
+        // rows that already hold data (e.g. after a validation error) start out solid
+        rows().forEach(function (row, i) {
+            if (i > 0 && hasContent(row)) {
+                row.classList.remove('is-faded');
+                row.classList.add('is-active');
+            }
+        });
+        refresh();
+        syncLeader();
+
+        // clicking or typing solidifies a row and adds a new faded one; hovering only previews it
+        list.addEventListener('pointerdown', function (event) {
+            var field = event.target.closest('input, select, button');
+            if (field) activate(field.closest('[data-row]'));
+        });
+        list.addEventListener('change', syncLeader);
+        list.addEventListener('input', function (event) {
+            var row = event.target.closest('[data-row]');
+            if (row) activate(row);
+        });
+    })();
+</script>

@@ -80,30 +80,9 @@
             </div>
 
             <h2 class="h4">Team</h2>
-            <p class="text-secondary small">Tick "Remove" to delete a person. Use the blank rows to add people.</p>
-            {{ member_formset.management_form }}
+            <p class="text-secondary small">Tick "Remove" to delete a person. Use the faded rows to add people.</p>
             <div class="mb-5">
-                {% for member_form in member_formset %}
-                    {% for hidden in member_form.hidden_fields %}{{ hidden }}{% endfor %}
-                    <div class="row g-2 mb-2 align-items-start">
-                        <div class="col-sm-5">
-                            {{ member_form.name|add_class:"form-control" }}
-                            {% for error in member_form.name.errors %}<div class="text-danger small mt-1">{{ error }}</div>{% endfor %}
-                        </div>
-                        <div class="col-sm-5">
-                            {{ member_form.role|add_class:"form-control" }}
-                            {% for error in member_form.role.errors %}<div class="text-danger small mt-1">{{ error }}</div>{% endfor %}
-                        </div>
-                        <div class="col-sm-2">
-                            {% if member_form.instance.pk %}
-                                <div class="form-check mt-2">
-                                    {{ member_form.DELETE|add_class:"form-check-input" }}
-                                    <label class="form-check-label small" for="{{ member_form.DELETE.id_for_label }}">Remove</label>
-                                </div>
-                            {% endif %}
-                        </div>
-                    </div>
-                {% endfor %}
+                {% include 'partials/team_members.html' %}
             </div>
 
             <div class="d-flex flex-wrap gap-2">

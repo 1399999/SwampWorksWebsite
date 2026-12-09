@@ -68,11 +68,6 @@ class ProjectEditForm(ProjectForm):
         return self.cleaned_data.get('new_images') or []
 
 
-_member_widgets = {
-    'name': forms.TextInput(attrs={'placeholder': 'Name'}),
-    'role': forms.TextInput(attrs={'placeholder': 'Role'}),
-}
-
 MEMBER_ROLE_CHOICES = [('Member', 'Member'), ('Leader', 'Leader')]
 
 
@@ -135,9 +130,10 @@ class BaseNewMemberFormSet(BaseInlineFormSet):
         people = []
         for form in self.forms:
             data = getattr(form, 'cleaned_data', None)
-            if not data or not data.get('person'):
+            if not data or data.get('DELETE') or not data.get('person'):
                 continue
-            people.append(data['person'].pk)
+            person = data['person']
+            people.append(person.pk if hasattr(person, 'pk') else f'older-member-{form.instance.pk}')
             if data.get('role') == 'Leader':
                 leaders += 1
         if leaders > 1:
@@ -151,9 +147,47 @@ ProjectMemberFormSet = inlineformset_factory(
     extra=4, can_delete=False,
 )
 
+class EditMemberForm(NewMemberForm):
+    """A team member on an existing project. Members typed in by name before user accounts were
+    linked stay as they are until someone picks a real person for them."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        member = self.instance
+        if not member.pk:
+            return
+
+        if member.user_id:
+            self.initial['person'] = str(member.user_id)
+        else:
+            choices = list(self.fields['person'].choices)
+            match = next((value for value, label in choices if value and label == member.name), None)
+            if match:
+                self.initial['person'] = match
+            else:
+                self.fields['person'].choices = choices + [('keep', f'{member.name} (no account)')]
+                self.initial['person'] = 'keep'
+
+        # an older free-text role stays selectable so saving doesn't wipe it
+        role_choices = list(self.fields['role'].choices)
+        if member.role and member.role not in [value for value, label in role_choices]:
+            self.fields['role'].choices = role_choices + [(member.role, member.role)]
+
+    def clean_person(self):
+        if self.cleaned_data.get('person') == 'keep':
+            return 'keep'
+        return super().clean_person()
+
+    def save(self, commit=True):
+        if self.cleaned_data.get('person') == 'keep':
+            # an older member who isn't a user account: leave their name and link as they are
+            return forms.ModelForm.save(self, commit=commit)
+        return super().save(commit=commit)
+
+
 EditMemberFormSet = inlineformset_factory(
-    Project, ProjectMember, fields=('name', 'role'),
-    extra=3, can_delete=True, widgets=_member_widgets,
+    Project, ProjectMember, form=EditMemberForm, formset=BaseNewMemberFormSet,
+    extra=3, can_delete=True,
 )
 
 
