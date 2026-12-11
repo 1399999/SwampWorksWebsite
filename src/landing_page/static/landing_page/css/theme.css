@@ -1,0 +1,72 @@
+:root,
+[data-bs-theme="light"] {
+    --bs-primary: #00c241;
+    --bs-primary-rgb: 0, 194, 65;
+    --bs-primary-bg-subtle: #d1f7de;
+    --bs-primary-border-subtle: #8ce8ab;
+    --bs-primary-text-emphasis: #005c1f;
+    --bs-link-color: #009e35;
+    --bs-link-color-rgb: 0, 158, 53;
+    --bs-link-hover-color: #00802b;
+    --bs-link-hover-color-rgb: 0, 128, 43;
+}
+
+/* Buttons: vibrant emerald green with dark text for maximum contrast */
+.btn-primary {
+    --bs-btn-color: #000;
+    --bs-btn-bg: #00c241;
+    --bs-btn-border-color: #00c241;
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: #00a838;
+    --bs-btn-hover-border-color: #00a838;
+    --bs-btn-focus-shadow-rgb: 0, 194, 65;
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: #008f30;
+    --bs-btn-active-border-color: #008f30;
+    --bs-btn-disabled-color: #000;
+    --bs-btn-disabled-bg: #00c241;
+    --bs-btn-disabled-border-color: #00c241;
+}
+
+.btn-outline-primary {
+    --bs-btn-color: #009e35;
+    --bs-btn-border-color: #00c241;
+    --bs-btn-hover-color: #000;
+    --bs-btn-hover-bg: #00c241;
+    --bs-btn-hover-border-color: #00c241;
+    --bs-btn-active-color: #000;
+    --bs-btn-active-bg: #00a838;
+    --bs-btn-active-border-color: #00a838;
+}
+
+/* Badges and the selected item in dropdown lists */
+.text-bg-primary {
+    color: #000 !important;
+}
+
+.dropdown-item.active,
+.dropdown-item:active {
+    background-color: #00c241;
+    color: #000;
+}
+
+/* Form focus rings and checked boxes */
+.form-control:focus,
+.form-select:focus {
+    border-color: #00c241;
+    box-shadow: 0 0 0 0.25rem rgba(0, 194, 65, 0.25);
+}
+
+.form-check-input:checked {
+    background-color: #00c241;
+    border-color: #00c241;
+}
+
+.form-check-input:focus {
+    border-color: #00c241;
+    box-shadow: 0 0 0 0.25rem rgba(0, 194, 65, 0.25);
+}
+
+/* Optional: Uncomment if you want .text-primary utilities to match the readable link shade.
+.text-primary { color: #009e35 !important; }
+*/
