@@ -43,18 +43,18 @@
     </div>
 </section>
 
-<main class="container py-5">
+<main class="container py-5" id="calendar-section">
     <span class="d-block mb-3 text-primary text-uppercase small fw-semibold">Calendar</span>
     <h2 class="display-6 mb-4">Club Meetings</h2>
 
     <div class="row g-5">
         <div class="col-lg-7">
-            <section class="card">
+            <section class="card" id="calendar-card">
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-center mb-3">
-                        <a href="?year={{ prev_year }}&month={{ prev_month }}" class="btn btn-sm btn-outline-dark">&laquo; Prev</a>
+                        <a href="?year={{ prev_year }}&month={{ prev_month }}#calendar-section" class="btn btn-sm btn-outline-dark calendar-nav">&laquo; Prev</a>
                         <span class="fw-bold fs-5">{{ month_name }} {{ year }}</span>
-                        <a href="?year={{ next_year }}&month={{ next_month }}" class="btn btn-sm btn-outline-dark">Next &raquo;</a>
+                        <a href="?year={{ next_year }}&month={{ next_month }}#calendar-section" class="btn btn-sm btn-outline-dark calendar-nav">Next &raquo;</a>
                     </div>
 
                     <div class="table-responsive">
@@ -144,4 +144,47 @@
         </aside>
     </div>
 </main>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const calendarSection = document.getElementById('calendar-section');
+    const calendarCard = document.getElementById('calendar-card');
+
+    async function loadMonth(url, pushHistory = true) {
+        calendarCard.style.opacity = '0.6';
+        try {
+            const response = await fetch(url);
+            const html = await response.text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const newCard = doc.getElementById('calendar-card');
+
+            if (newCard) {
+                calendarCard.innerHTML = newCard.innerHTML;
+                if (pushHistory) {
+                    window.history.pushState({}, '', url);
+                }
+                calendarSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        } catch (err) {
+            // Fall back to standard navigation if fetch fails
+            window.location.href = url;
+        } finally {
+            calendarCard.style.opacity = '1';
+        }
+    }
+
+    // Intercept clicks on Prev / Next buttons
+    calendarCard.addEventListener('click', (e) => {
+        const link = e.target.closest('a.calendar-nav');
+        if (!link) return;
+        e.preventDefault();
+        loadMonth(link.href);
+    });
+
+    // Support browser Back / Forward buttons
+    window.addEventListener('popstate', () => {
+        loadMonth(window.location.href, false);
+    });
+});
+</script>
 {% endblock content %}
