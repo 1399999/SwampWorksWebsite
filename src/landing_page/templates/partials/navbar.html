@@ -1,5 +1,5 @@
 {% load static bootstrap_extras %}
-{% calendar_history request as history %}
+{% document_history request as history %}
 <nav class="navbar navbar-expand-lg bg-white border-bottom">
     <div class="container">
         <a href="{% url 'landing_page:index' %}" class="navbar-brand fw-bolder lh-1">
@@ -36,12 +36,12 @@
 
             <div class="d-flex align-items-center gap-3">
                 {% if user.is_authenticated %}
-                    <form id="calendar-history" method="post" class="d-flex" aria-label="Calendar history">
+                    <form id="document-history" method="post" class="d-flex" aria-label="Document history">
                         {% csrf_token %}
-                        {% include 'partials/history_button.html' with action='undo' entries=history.undo key='Z' %}
-                        {% include 'partials/history_button.html' with action='redo' entries=history.redo key='Y' %}
+                        {% include 'partials/history_button.html' with action='undo' entry=history.undo key='Z' %}
+                        {% include 'partials/history_button.html' with action='redo' entry=history.redo key='Y' %}
                     </form>
-                    <script defer src="{% static 'landing_page/js/calendar-history.js' %}"></script>
+                    <script defer src="{% static 'landing_page/js/document-history.js' %}"></script>
                     <span class="navbar-text fw-semibold text-dark">{{ user.get_full_name|default:user.username }}</span>
                     <a href="{% url 'accounts:admin_login' %}" class="nav-link d-flex align-items-center gap-2">
                         {% if request.session.is_admin %}

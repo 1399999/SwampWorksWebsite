@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class Project(models.Model):
@@ -101,26 +102,29 @@ class Contact(models.Model):
     def __str__(self):
         return f"{self.name} ({self.role})"
 
-class MeetingDeletion(models.Model):
+
+class DocumentChange(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    snapshot = models.JSONField()
-    # A restored meeting is eligible for redo until someone deletes it again.
-    restored = models.OneToOneField(ClubMeeting, null=True, on_delete=models.CASCADE)
+    document = models.CharField(max_length=100)
+    model = models.CharField(max_length=40)
+    object_id = models.PositiveBigIntegerField()
+    label = models.CharField(max_length=100)
+    before = models.JSONField(null=True)
+    after = models.JSONField(null=True)
+    undone = models.BooleanField(default=False)
+    admin_only = models.BooleanField(default=True)
     expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'document', 'undone', 'id'])]
 
     @classmethod
     def purge_expired(cls):
-        from django.utils import timezone
+        from accounts.models import User
 
+        archived = User.objects.filter(delete_after__lte=timezone.now())
+        if archived.exists():
+            archived.delete()
         expired = cls.objects.filter(expires_at__lte=timezone.now())
         if expired.exists():
             expired.delete()
-
-    @classmethod
-    def stack(cls, user, action):
-        from django.utils import timezone
-
-        undo = action == 'undo'
-        return cls.objects.filter(
-            user=user, restored__isnull=undo, expires_at__gt=timezone.now(),
-        ).order_by('-pk' if undo else 'pk')

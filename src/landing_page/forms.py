@@ -73,7 +73,7 @@ MEMBER_ROLE_CHOICES = [('Member', 'Member'), ('Leader', 'Leader')]
 
 def user_name_choices():
     """Everyone with an account, by first and last name, for the team dropdown."""
-    users = list(get_user_model().objects.order_by('first_name', 'last_name', 'username'))
+    users = list(get_user_model().objects.filter(delete_after__isnull=True).order_by('first_name', 'last_name', 'username'))
     labels = [user.get_full_name() or user.username for user in users]
     choices = [('', 'Select a person')]
     for user, label in zip(users, labels):

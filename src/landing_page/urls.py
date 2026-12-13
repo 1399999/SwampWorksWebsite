@@ -1,12 +1,12 @@
 from django.urls import path, include
-from . import views
+from . import history, views
 
 app_name = 'landing_page'
 
 urlpatterns = [
     path('', views.index, name='index'),
     path('meetings/<int:meeting_id>/delete/', views.delete_meeting, name='delete_meeting'),
-    path('meetings/history/<str:action>/<int:entry_id>/', views.meeting_history, name='meeting_history'),
+    path('history/<slug:document>/<str:action>/<int:entry_id>/', history.apply_change, name='apply_change'),
     path('about/', views.index, name='about'),
     path('projects/', views.projects, name='projects'),
     path('projects/<int:project_id>/', views.project_detail, name='project_detail'),

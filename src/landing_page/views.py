@@ -1,21 +1,21 @@
 import calendar
-from datetime import date, timedelta
+from datetime import date
 from functools import wraps
 
 from django.conf import settings
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
-from django.db import transaction
 from django.http import Http404
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
+from .history import calendar_url, change
 from .forms import (
     ProjectForm, ProjectMemberFormSet, ProjectEditForm, EditMemberFormSet,
     IdeaForm, MeetingForm, ContactForm,
 )
-from .models import Project, ProjectImage, Idea, ClubMeeting, Contact, MeetingDeletion
+from .models import Project, ProjectImage, Idea, ClubMeeting, Contact
 
 
 def login_required_to_post(view):
@@ -91,8 +91,9 @@ def index(request):
 
         form = MeetingForm(request.POST)
         if form.is_valid():
-            form.save()
-            return redirect('landing_page:index')
+            with change(request.user, 'calendar', form.instance, 'meeting creation'):
+                form.save()
+            return redirect(calendar_url(form.instance.date))
     else:
         form = MeetingForm()
 
@@ -148,63 +149,15 @@ def index(request):
     })
 
 
-def _calendar_redirect(meeting):
-    url = reverse('landing_page:index')
-    return redirect(f'{url}?year={meeting.date.year}&month={meeting.date.month}#calendar-section')
-
-
 @require_POST
-@transaction.atomic
 def delete_meeting(request, meeting_id):
     if not _is_admin(request):
         return redirect('landing_page:index')
-
-    MeetingDeletion.purge_expired()
     meeting = get_object_or_404(ClubMeeting, pk=meeting_id)
-    MeetingDeletion.objects.filter(user=request.user, restored__isnull=False).delete()
-    MeetingDeletion.objects.create(
-        user=request.user,
-        snapshot={
-            'id': meeting.pk,
-            'title': meeting.title,
-            'description': meeting.description,
-            'date': meeting.date.isoformat(),
-            'time': meeting.time.isoformat() if meeting.time else None,
-            'created_at': meeting.created_at.isoformat(),
-        },
-        expires_at=timezone.now() + timedelta(days=1),
-    )
-    meeting.delete()
-    return _calendar_redirect(meeting)
-
-
-@require_POST
-@transaction.atomic
-def meeting_history(request, action, entry_id):
-    if not _is_admin(request) or action not in ('undo', 'redo'):
-        return redirect('landing_page:index')
-
-    MeetingDeletion.purge_expired()
-    entry = MeetingDeletion.stack(request.user, action).select_for_update().first()
-    # A stale tab must never act on a different meeting.
-    if not entry or entry.pk != entry_id:
-        return redirect('landing_page:index')
-
-    if action == 'undo':
-        meeting = ClubMeeting(**{
-            field.name: field.to_python(entry.snapshot[field.name])
-            for field in ClubMeeting._meta.concrete_fields
-        })
-        # Restore the original auto_now_add timestamp, as Django fixture loading does.
-        meeting.save_base(raw=True, force_insert=True)
-        entry.restored = meeting
-        entry.save(update_fields=['restored'])
-    else:
-        meeting = entry.restored
-        entry.restored = None
-        entry.save(update_fields=['restored'])
+    url = calendar_url(meeting.date)
+    with change(request.user, 'calendar', meeting, 'meeting deletion'):
         meeting.delete()
-    return _calendar_redirect(meeting)
+    return redirect(url)
 
 
 def about(request):
@@ -225,7 +178,7 @@ def projects(request):
         form = ProjectForm(request.POST, request.FILES)
         member_formset = ProjectMemberFormSet(request.POST, instance=Project())
         if form.is_valid() and member_formset.is_valid():
-            with transaction.atomic():
+            with change(request.user, 'projects', form.instance, 'project submission', admin_only=False):
                 project = form.save(commit=False)
                 project.is_approved = False
                 project.save()
@@ -285,7 +238,7 @@ def edit_project(request, project_id):
         form = ProjectEditForm(request.POST, request.FILES, instance=project)
         member_formset = EditMemberFormSet(request.POST, instance=project)
         if form.is_valid() and member_formset.is_valid():
-            with transaction.atomic():
+            with change(request.user, f'project-{project.pk}', project, 'project edit', admin_only=False):
                 form.save()
                 form.cleaned_data['delete_images'].delete()
                 _save_new_images(project, form.cleaned_data['new_images'])
@@ -313,8 +266,9 @@ def update_project_status(request, project_id):
     if request.method == 'POST':
         new_status = request.POST.get('status')
         if new_status in dict(Project.STATUS_CHOICES):
-            project.status = new_status
-            project.save()
+            with change(request.user, 'projects', project, 'project status change', admin_only=False):
+                project.status = new_status
+                project.save()
 
     return redirect('landing_page:projects')
 
@@ -325,10 +279,11 @@ def approve_project(request, project_id):
 
     if request.method == 'POST':
         project = get_object_or_404(Project, pk=project_id)
-        project.is_approved = True
-        project.admin_approved_by = request.user
-        project.admin_approved_at = timezone.now()
-        project.save()
+        with change(request.user, 'admin', project, 'project approval'):
+            project.is_approved = True
+            project.admin_approved_by = request.user
+            project.admin_approved_at = timezone.now()
+            project.save()
 
     return redirect('dashboard:admin')
 
@@ -339,7 +294,8 @@ def reject_project(request, project_id):
 
     if request.method == 'POST':
         project = get_object_or_404(Project, pk=project_id)
-        project.delete()
+        with change(request.user, 'admin', project, 'project rejection'):
+            project.delete()
 
     return redirect('dashboard:admin')
 
@@ -350,7 +306,8 @@ def delete_project(request, project_id):
 
     if request.method == 'POST':
         project = get_object_or_404(Project, pk=project_id)
-        project.delete()
+        with change(request.user, 'projects', project, 'project deletion'):
+            project.delete()
 
     return redirect('landing_page:projects')
 
@@ -361,7 +318,8 @@ def delete_idea(request, idea_id):
 
     if request.method == 'POST':
         idea = get_object_or_404(Idea, pk=idea_id)
-        idea.delete()
+        with change(request.user, 'ideas', idea, 'idea deletion'):
+            idea.delete()
 
     return redirect('landing_page:ideas')
 
@@ -371,7 +329,8 @@ def ideas(request):
     if request.method == 'POST':
         form = IdeaForm(request.POST)
         if form.is_valid():
-            idea = form.save()
+            with change(request.user, 'ideas', form.instance, 'idea submission', admin_only=False):
+                idea = form.save()
             _notify_admin_of_new_idea(request, idea)
             return redirect('landing_page:ideas')
     else:
@@ -390,7 +349,8 @@ def contact(request):
 
         form = ContactForm(request.POST)
         if form.is_valid():
-            form.save()
+            with change(request.user, 'contact', form.instance, 'contact creation'):
+                form.save()
             return redirect('landing_page:contact')
     else:
         form = ContactForm()
@@ -408,7 +368,8 @@ def delete_contact(request, contact_id):
 
     if request.method == 'POST':
         person = get_object_or_404(Contact, pk=contact_id)
-        person.delete()
+        with change(request.user, 'contact', person, 'contact deletion'):
+            person.delete()
 
     return redirect('landing_page:contact')
 
@@ -423,7 +384,8 @@ def edit_contact(request, contact_id):
     if request.method == 'POST':
         form = ContactForm(request.POST, instance=person)
         if form.is_valid():
-            form.save()
+            with change(request.user, 'contact', form.instance, 'contact edit'):
+                form.save()
             return redirect('landing_page:contact')
     else:
         form = ContactForm(instance=person)

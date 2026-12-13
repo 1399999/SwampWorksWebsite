@@ -1,13 +1,10 @@
-<button type="submit" class="btn btn-sm btn-outline-secondary border-0"
-        aria-label="{{ action|capfirst }} meeting deletion" aria-keyshortcuts="Control+{{ key }}"
-        title="{{ action|capfirst }} meeting deletion (Ctrl+{{ key }})"
-        {% if entries %}formaction="{% url 'landing_page:meeting_history' action entries.0.pk %}"{% else %}disabled{% endif %}>
+<button type="submit" class="btn btn-sm bg-transparent {% if entry %}text-dark{% else %}text-secondary{% endif %} border-0"
+        aria-label="{{ action|capfirst }} {{ entry.label|default:"on this page" }}" aria-keyshortcuts="Control+{{ key }}"
+        title="{{ action|capfirst }} {{ entry.label|default:"on this page" }} (Ctrl+{{ key }})"
+        {% if entry %}data-expires="{{ entry.expires_at|date:'U' }}" formaction="{% url 'landing_page:apply_change' history.document action entry.pk %}"{% else %}disabled{% endif %}>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path {% if action == 'redo' %}transform="translate(24 0) scale(-1 1)"{% endif %}
               d="M9 4 3 10l6 6M3 10h11a7 7 0 0 1 7 7v2"/>
     </svg>
-    {% for entry in entries %}
-        <span hidden data-expires="{{ entry.expires_at|date:'U' }}" data-url="{% url 'landing_page:meeting_history' action entry.pk %}"></span>
-    {% endfor %}
 </button>
