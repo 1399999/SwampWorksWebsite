@@ -70,7 +70,7 @@
                                 {% for week in weeks %}
                                     <tr>
                                         {% for day in week %}
-                                            <td class="p-1 pb-4 {% if day.day == 0 %}bg-light{% endif %}{% if day.is_today %} bg-primary-subtle border-primary{% endif %}">
+                                            <td data-history-target="day-{{ day.day }}" class="p-1 pb-4 {% if day.day == 0 %}bg-light{% endif %}{% if day.is_today %} bg-primary-subtle border-primary{% endif %}">
                                                 {% if day.day != 0 %}
                                                     <span class="fw-bold small">{{ day.day }}</span>
                                                     {% for meeting in day.meetings %}

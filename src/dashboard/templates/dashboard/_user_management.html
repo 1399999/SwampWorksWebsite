@@ -3,7 +3,7 @@
     <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} mb-4">{{ message }}</div>
 {% endfor %}
 <section class="mb-5">
-    <h2 class="h3 mb-4">Users</h2>
+    <h2 data-history-fallback="user" class="h3 mb-4">Users</h2>
     <div class="table-responsive">
         <table class="table table-hover align-middle border-top border-dark">
             <thead>
@@ -17,7 +17,7 @@
             </thead>
             <tbody>
                 {% for account in users %}
-                    <tr>
+                    <tr data-history-target="user-{{ account.pk }}">
                         <td>{{ account.username }}</td>
                         <td>{{ account.email }}</td>
                         <td>

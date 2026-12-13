@@ -42,9 +42,9 @@
     </section>
 
     {% if ideas %}
-        <div class="d-flex flex-column gap-3">
+        <div data-history-section class="d-flex flex-column gap-3">
             {% for idea in ideas %}
-                <article class="card border-top border-primary border-3 rounded-1">
+                <article data-history-target="idea-{{ idea.pk }}" class="card border-top border-primary border-3 rounded-1">
                     <div class="card-body">
                         <p class="card-text">{{ idea.description|linebreaksbr }}</p>
                         {% if user.is_authenticated and request.session.is_admin %}
@@ -58,7 +58,7 @@
             {% endfor %}
         </div>
     {% else %}
-        <p class="text-secondary">No ideas yet. Be the first to post one.</p>
+        <p data-history-section class="text-secondary">No ideas yet. Be the first to post one.</p>
     {% endif %}
 </main>
 

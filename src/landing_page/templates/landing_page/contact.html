@@ -12,9 +12,9 @@
 </header>
 
 <main class="container py-5">
-    <div class="list-group list-group-flush border-top border-dark mb-5">
+    <div data-history-section class="list-group list-group-flush border-top border-dark mb-5">
         {% for person in contacts %}
-            <div class="list-group-item d-flex justify-content-between align-items-center gap-3 py-4 px-0">
+            <div data-history-target="contact-{{ person.pk }}" class="list-group-item d-flex justify-content-between align-items-center gap-3 py-4 px-0">
                 <div>
                     <h2 class="h5 mb-1">{{ person.name }}</h2>
                     <p class="text-secondary mb-1">{{ person.role }}</p>

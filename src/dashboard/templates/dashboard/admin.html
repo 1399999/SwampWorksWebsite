@@ -14,7 +14,7 @@
 <main class="container py-5">
     {% if pending_projects %}
         <section class="mb-5">
-            <h2 class="h3 mb-4">Pending Projects ({{ pending_projects|length }})</h2>
+            <h2 data-history-fallback="project" class="h3 mb-4">Pending Projects ({{ pending_projects|length }})</h2>
             <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
                 {% for project in pending_projects %}
                     <div class="col">

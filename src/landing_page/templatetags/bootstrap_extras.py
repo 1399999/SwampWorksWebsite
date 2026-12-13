@@ -43,8 +43,15 @@ def document_history(request):
 
     DocumentChange.purge_expired()
     document = current_document(request.resolver_match)
+    pending = request.session.get('history_highlight')
+    highlight = ''
+    if pending and pending[0] == document:
+        _, highlight = request.session.pop('history_highlight')
     return {
         'document': document,
+        'highlight': highlight,
         'undo': available(request.user, document, 'undo'),
         'redo': available(request.user, document, 'redo'),
+        'global_undo': available(request.user, 'all', 'undo'),
+        'global_redo': available(request.user, 'all', 'redo'),
     }

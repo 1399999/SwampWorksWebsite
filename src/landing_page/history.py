@@ -1,4 +1,4 @@
-"""One chronological undo/redo stack per actor and document."""
+"""Chronological history per actor, optionally scoped to a document."""
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -112,8 +112,10 @@ def available(actor, document, action):
             return None
         document = 'contact'
     entries = DocumentChange.objects.filter(
-        user=actor, document=document, undone=redo, expires_at__gt=timezone.now(),
+        user=actor, undone=redo, expires_at__gt=timezone.now(),
     )
+    if document != 'all':
+        entries = entries.filter(document=document)
     if contact_id:
         entries = entries.filter(object_id=contact_id)
     if actor.role != 'admin':
@@ -203,4 +205,12 @@ def apply_change(request, document, action, entry_id):
         restore(MODELS[entry.model], entry.object_id, target, previous is None)
     entry.undone = undo
     entry.save(update_fields=['undone'])
-    return redirect(destination(document, target or previous))
+    state = target or previous
+    if document == 'all':
+        marker = f'{entry.model}-{entry.object_id}'
+        if entry.document == 'calendar':
+            marker = f"day-{int(state['record']['date'][-2:])}"
+        elif entry.document == 'projects' and not target:
+            marker = state['record']['status']
+        request.session['history_highlight'] = [entry.document, marker]
+    return redirect(destination(entry.document, state))

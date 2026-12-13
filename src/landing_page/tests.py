@@ -91,6 +91,35 @@ class DocumentTests(TestCase):
             document or entry.document, action, entry.pk,
         ]))
 
+    def test_cross_page_history(self):
+        from .models import Contact
+        contacts = reverse('landing_page:contact')
+        self.client.post(contacts, {'name': 'Alex', 'role': 'Leader', 'email': 'alex@example.com'})
+        first = DocumentChange.objects.get()
+        meeting = ClubMeeting.objects.create(title='Club', date=date.today())
+        self.client.post(reverse('landing_page:delete_meeting', args=[meeting.pk]))
+        second = DocumentChange.objects.latest('pk')
+        page = self.client.get(contacts)
+        for scope, entry in [('contact', first), ('all', second)]:
+            self.assertContains(page, reverse('landing_page:apply_change', args=[scope, 'undo', entry.pk]))
+        self.act(first, document='all')
+        self.assertTrue(Contact.objects.filter(pk=first.object_id).exists())
+        calendar = reverse('landing_page:index') + meeting.date.strftime('?year=%Y&month=%m#calendar-section')
+        self.assertEqual(self.act(second, document='all').url, calendar)
+        day = f'day-{meeting.date.day}'
+        page = self.client.get(calendar)
+        self.assertContains(page, f'data-highlight="{day}"')
+        self.assertContains(page, f'data-history-target="{day}"')
+        self.assertNotContains(self.client.get(calendar), 'data-highlight=')
+        self.assertEqual(self.act(first, document='all').url, contacts)
+        self.assertFalse(Contact.objects.filter(pk=first.object_id).exists())
+        self.assertEqual(self.act(first, 'redo', 'all').url, contacts)
+        page = self.client.get(contacts)
+        self.assertContains(page, f'data-highlight="contact-{first.object_id}"')
+        self.assertContains(page, f'data-history-target="contact-{first.object_id}"')
+        self.assertEqual(self.act(second, 'redo', 'all').url, calendar)
+        self.assertFalse(ClubMeeting.objects.filter(pk=meeting.pk).exists())
+
     def test_document_isolation(self):
         from .models import Idea
         self.actor.role = 'user'
@@ -104,6 +133,7 @@ class DocumentTests(TestCase):
         self.assertTrue(Idea.objects.exists())
         self.act(entry)
         self.assertFalse(Idea.objects.exists())
+        self.assertNotContains(self.client.get(url), 'data-highlight=')
         self.assertContains(self.client.get(url), 'Redo idea submission')
         self.act(entry, 'redo')
         self.assertEqual(Idea.objects.get().description, 'Idea')

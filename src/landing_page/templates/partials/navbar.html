@@ -36,10 +36,12 @@
 
             <div class="d-flex align-items-center gap-3">
                 {% if user.is_authenticated %}
-                    <form id="document-history" method="post" class="d-flex" aria-label="Document history">
+                    <form id="document-history"{% if history.highlight %} data-highlight="{{ history.highlight }}"{% endif %} method="post" class="d-flex" aria-label="Document history">
                         {% csrf_token %}
                         {% include 'partials/history_button.html' with action='undo' entry=history.undo key='Z' %}
                         {% include 'partials/history_button.html' with action='redo' entry=history.redo key='Y' %}
+                        {% include 'partials/history_button.html' with action='undo' entry=history.global_undo key='Z' global_history=True %}
+                        {% include 'partials/history_button.html' with action='redo' entry=history.global_redo key='Y' global_history=True %}
                     </form>
                     <script defer src="{% static 'landing_page/js/document-history.js' %}"></script>
                     <span class="navbar-text fw-semibold text-dark">{{ user.get_full_name|default:user.username }}</span>

@@ -37,7 +37,7 @@
     {% endif %}
 
     <section class="mb-5">
-        <h2 class="display-6 mb-4">Current Projects</h2>
+        <h2 data-history-target="ongoing" class="display-6 mb-4">Current Projects</h2>
         {% if ongoing_projects %}
             <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
                 {% for project in ongoing_projects %}
@@ -52,7 +52,7 @@
     </section>
 
     <section class="mb-5">
-        <h2 class="display-6 mb-4">Previous Projects</h2>
+        <h2 data-history-target="completed" class="display-6 mb-4">Previous Projects</h2>
         {% if completed_projects %}
             <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
                 {% for project in completed_projects %}
