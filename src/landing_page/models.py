@@ -100,3 +100,27 @@ class Contact(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.role})"
+
+class MeetingDeletion(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    snapshot = models.JSONField()
+    # A restored meeting is eligible for redo until someone deletes it again.
+    restored = models.OneToOneField(ClubMeeting, null=True, on_delete=models.CASCADE)
+    expires_at = models.DateTimeField(db_index=True)
+
+    @classmethod
+    def purge_expired(cls):
+        from django.utils import timezone
+
+        expired = cls.objects.filter(expires_at__lte=timezone.now())
+        if expired.exists():
+            expired.delete()
+
+    @classmethod
+    def stack(cls, user, action):
+        from django.utils import timezone
+
+        undo = action == 'undo'
+        return cls.objects.filter(
+            user=user, restored__isnull=undo, expires_at__gt=timezone.now(),
+        ).order_by('-pk' if undo else 'pk')

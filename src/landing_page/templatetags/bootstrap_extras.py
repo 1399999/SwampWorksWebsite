@@ -34,3 +34,15 @@ def officers():
 def pending_project_count():
     """How many submitted projects are still waiting for an admin to approve them."""
     return Project.objects.filter(is_approved=False).count()
+
+@register.simple_tag
+def calendar_history(request):
+    from landing_page.models import MeetingDeletion
+
+    MeetingDeletion.purge_expired()
+    if not request.user.is_authenticated or not request.session.get('is_admin'):
+        return {}
+    return {
+        action: MeetingDeletion.stack(request.user, action).only('expires_at')
+        for action in ('undo', 'redo')
+    }

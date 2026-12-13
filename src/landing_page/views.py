@@ -1,8 +1,9 @@
 import calendar
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 
 from django.conf import settings
+from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
 from django.db import transaction
 from django.http import Http404
@@ -14,7 +15,7 @@ from .forms import (
     ProjectForm, ProjectMemberFormSet, ProjectEditForm, EditMemberFormSet,
     IdeaForm, MeetingForm, ContactForm,
 )
-from .models import Project, ProjectImage, Idea, ClubMeeting, Contact
+from .models import Project, ProjectImage, Idea, ClubMeeting, Contact, MeetingDeletion
 
 
 def login_required_to_post(view):
@@ -147,15 +148,63 @@ def index(request):
     })
 
 
+def _calendar_redirect(meeting):
+    url = reverse('landing_page:index')
+    return redirect(f'{url}?year={meeting.date.year}&month={meeting.date.month}#calendar-section')
+
+
+@require_POST
+@transaction.atomic
 def delete_meeting(request, meeting_id):
     if not _is_admin(request):
         return redirect('landing_page:index')
 
-    if request.method == 'POST':
-        meeting = get_object_or_404(ClubMeeting, pk=meeting_id)
-        meeting.delete()
+    MeetingDeletion.purge_expired()
+    meeting = get_object_or_404(ClubMeeting, pk=meeting_id)
+    MeetingDeletion.objects.filter(user=request.user, restored__isnull=False).delete()
+    MeetingDeletion.objects.create(
+        user=request.user,
+        snapshot={
+            'id': meeting.pk,
+            'title': meeting.title,
+            'description': meeting.description,
+            'date': meeting.date.isoformat(),
+            'time': meeting.time.isoformat() if meeting.time else None,
+            'created_at': meeting.created_at.isoformat(),
+        },
+        expires_at=timezone.now() + timedelta(days=1),
+    )
+    meeting.delete()
+    return _calendar_redirect(meeting)
 
-    return redirect('landing_page:index')
+
+@require_POST
+@transaction.atomic
+def meeting_history(request, action, entry_id):
+    if not _is_admin(request) or action not in ('undo', 'redo'):
+        return redirect('landing_page:index')
+
+    MeetingDeletion.purge_expired()
+    entry = MeetingDeletion.stack(request.user, action).select_for_update().first()
+    # A stale tab must never act on a different meeting.
+    if not entry or entry.pk != entry_id:
+        return redirect('landing_page:index')
+
+    if action == 'undo':
+        meeting = ClubMeeting(**{
+            field.name: field.to_python(entry.snapshot[field.name])
+            for field in ClubMeeting._meta.concrete_fields
+        })
+        # Restore the original auto_now_add timestamp, as Django fixture loading does.
+        meeting.save_base(raw=True, force_insert=True)
+        entry.restored = meeting
+        entry.save(update_fields=['restored'])
+    else:
+        meeting = entry.restored
+        entry.restored = None
+        entry.save(update_fields=['restored'])
+        meeting.delete()
+    return _calendar_redirect(meeting)
 
 
 def about(request):
