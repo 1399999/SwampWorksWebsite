@@ -93,6 +93,10 @@
                     </div>
                 {% endfor %}
 
+                <h3 class="h5 mt-4">Add files</h3>
+                {% url 'landing_page:new_project_files' as files_url %}
+                {% include 'partials/project_files_button.html' %}
+
                 <h3 class="h5 mt-4">Team</h3>
                 <p class="text-secondary small">Add everyone who worked on the project and their role. Leave unused rows blank.</p>
                 {{ member_formset.management_form }}

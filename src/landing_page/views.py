@@ -5,7 +5,7 @@ from functools import wraps
 from django.conf import settings
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -223,6 +223,16 @@ def project_detail(request, project_id):
     if not project.is_approved and not can_edit:
         raise Http404
     return render(request, 'landing_page/project_detail.html', {'project': project, 'can_edit': can_edit})
+
+
+def project_files(request, project_id=None):
+    if not request.user.is_authenticated:
+        return redirect('landing_page:projects')
+    if project_id is not None:
+        project = get_object_or_404(Project, pk=project_id)
+        if not _can_manage(request, project):
+            return redirect('landing_page:projects')
+    return HttpResponse()
 
 
 def edit_project(request, project_id):
