@@ -1,0 +1,72 @@
+{% extends 'landing_page/base.html' %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block content %}
+<main class="d-flex justify-content-between align-items-start gap-2 p-2 p-sm-3">
+    {% if project_id %}
+        {% url 'landing_page:edit_project' project_id as back_url %}
+    {% else %}
+        {% url 'landing_page:projects' as back_url %}
+    {% endif %}
+    <a id="files-back" href="{{ back_url }}{% if not project_id %}#add-project{% endif %}"
+       class="btn btn-outline-secondary d-inline-flex align-items-center gap-2" aria-label="Back">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12H3m8-8-8 8 8 8"/>
+        </svg>
+        <span class="d-none d-sm-inline">Back</span>
+    </a>
+    <nav class="d-flex justify-content-end gap-2" aria-label="File actions">
+        <div class="dropdown">
+            <button type="button" class="btn btn-primary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/>
+                </svg>
+                <span class="visually-hidden d-sm-none">Upload</span><span class="d-none d-sm-inline">Upload</span>
+            </button>
+            <div class="dropdown-menu">
+                <button type="button" class="dropdown-item" data-picker="files">Upload files</button>
+                <button type="button" class="dropdown-item" data-picker="folder">Upload folder</button>
+            </div>
+            <input hidden type="file" id="files" multiple>
+            <input hidden type="file" id="folder" webkitdirectory multiple>
+        </div>
+        <button type="button" class="btn btn-outline-secondary" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M2 5h8l2 3h10v12H2zM12 11v6m-3-3h6"/>
+            </svg>
+            <span class="visually-hidden d-sm-none">Create folder</span><span class="d-none d-sm-inline">Create folder</span>
+        </button>
+        <button type="button" class="btn btn-outline-secondary" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M5 2h9l5 5v15H5zM14 2v5h5M12 11v7m-3.5-3.5h7"/>
+            </svg>
+            <span class="visually-hidden d-sm-none">Create file</span><span class="d-none d-sm-inline">Create file</span>
+        </button>
+    </nav>
+</main>
+<script>
+    document.querySelectorAll('[data-picker]').forEach(button => {
+        const picker = document.getElementById(button.dataset.picker);
+        button.addEventListener('click', () => picker.click());
+        picker.addEventListener('change', () => { picker.value = ''; });
+    });
+
+    // Preserve unsaved edits when the original form is still open.
+    document.getElementById('files-back').addEventListener('click', event => {
+        const destination = new URL(event.currentTarget.href);
+        const source = window.opener;
+        if (!source || source.closed) return;
+        try {
+            if (source.location.origin !== destination.origin ||
+                source.location.pathname !== destination.pathname) return;
+        } catch {
+            return; // The original tab navigated to a different site.
+        }
+        event.preventDefault();
+        source.focus();
+        window.close();
+    });
+</script>
+{% endblock content %}

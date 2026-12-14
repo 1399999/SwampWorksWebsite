@@ -5,7 +5,7 @@ from functools import wraps
 from django.conf import settings
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
-from django.http import Http404, HttpResponse
+from django.http import Http404
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -232,7 +232,7 @@ def project_files(request, project_id=None):
         project = get_object_or_404(Project, pk=project_id)
         if not _can_manage(request, project):
             return redirect('landing_page:projects')
-    return HttpResponse()
+    return render(request, 'landing_page/project_files.html', {'project_id': project_id})
 
 
 def edit_project(request, project_id):
