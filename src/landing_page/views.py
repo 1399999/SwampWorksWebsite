@@ -268,7 +268,10 @@ def project_files(request, project_id=None):
                 'name': name, 'confirmation': confirmation,
                 'invalid': request.method == 'POST' and not valid,
             })
-    return render(request, 'landing_page/project_files.html', {'project_id': project_id})
+    return render(request, 'landing_page/project_files.html', {
+        'project_id': project_id,
+        'files_name': (project.files_name or project.title) if project_id is not None else request.session[key],
+    })
 
 
 def edit_project(request, project_id):

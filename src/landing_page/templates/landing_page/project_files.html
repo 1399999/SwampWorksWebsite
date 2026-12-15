@@ -4,7 +4,8 @@
 {% block footer %}{% endblock %}
 
 {% block content %}
-<main class="d-flex justify-content-between align-items-start gap-2 p-2 p-sm-3">
+<main class="p-2 p-sm-3">
+    <header class="d-flex align-items-center gap-2 gap-sm-3 mb-3">
     {% if project_id %}
         {% url 'landing_page:edit_project' project_id as back_url %}
     {% else %}
@@ -17,7 +18,8 @@
         </svg>
         <span class="d-none d-sm-inline">Back</span>
     </a>
-    <nav class="d-flex justify-content-end gap-2" aria-label="File actions">
+    <h1 class="h5 mb-0 text-truncate me-auto" title="{{ files_name }}">{{ files_name }}</h1>
+    <nav class="d-flex flex-shrink-0 justify-content-end gap-2" aria-label="File actions">
         <div class="dropdown">
             <button type="button" class="btn btn-primary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -27,10 +29,9 @@
             </button>
             <div class="dropdown-menu">
                 <button type="button" class="dropdown-item" data-picker="files">Upload files</button>
-                <button type="button" class="dropdown-item" data-picker="folder">Upload folder</button>
+                <button type="button" class="dropdown-item" disabled>Upload folder</button>
             </div>
             <input hidden type="file" id="files" multiple>
-            <input hidden type="file" id="folder" webkitdirectory multiple>
         </div>
         <button type="button" class="btn btn-outline-secondary" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -45,12 +46,70 @@
             <span class="visually-hidden d-sm-none">Create file</span><span class="d-none d-sm-inline">Create file</span>
         </button>
     </nav>
+    </header>
+    <div class="table-responsive border rounded">
+        <table class="table table-bordered align-middle mb-0" aria-label="Project files">
+            <thead class="table-light text-nowrap">
+                <tr>
+                    <th scope="col">
+                        <input class="form-check-input" type="checkbox" id="select-all" aria-label="Select all files" disabled>
+                    </th>
+                    <th scope="col">File name</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Last modified</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Actions</th>
+                </tr>
+            </thead>
+            <tbody id="file-list"></tbody>
+        </table>
+    </div>
+    <style>
+        #file-list td:nth-child(2), #file-list td:nth-child(3) { min-width: 10rem; overflow-wrap: anywhere; }
+    </style>
 </main>
 <script>
-    document.querySelectorAll('[data-picker]').forEach(button => {
-        const picker = document.getElementById(button.dataset.picker);
-        button.addEventListener('click', () => picker.click());
-        picker.addEventListener('change', () => { picker.value = ''; });
+    const picker = document.getElementById('files');
+    const list = document.getElementById('file-list');
+    const selectAll = document.getElementById('select-all');
+    const selections = [];
+    const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+    function updateSelection() {
+        const count = selections.filter(box => box.checked).length;
+        selectAll.disabled = !selections.length;
+        selectAll.checked = count > 0 && count === selections.length;
+        selectAll.indeterminate = count > 0 && count < selections.length;
+    }
+
+    selectAll.addEventListener('change', () => {
+        selections.forEach(box => { box.checked = selectAll.checked; });
+        updateSelection();
+    });
+    document.querySelector('[data-picker="files"]').addEventListener('click', () => picker.click());
+    picker.addEventListener('change', () => {
+        for (const file of picker.files) {
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'form-check-input';
+            box.setAttribute('aria-label', 'Select ' + file.name);
+            box.addEventListener('change', updateSelection);
+            selections.push(box);
+            const row = list.insertRow();
+            row.insertCell().append(box);
+            const values = [
+                file.name,
+                file.type || file.name.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || 'Unknown',
+                dateFormat.format(file.lastModified),
+                file.size.toLocaleString() + (file.size === 1 ? ' byte' : ' bytes'),
+                '',
+            ];
+            values.forEach(value => {
+                row.insertCell().textContent = value;
+            });
+        }
+        picker.value = '';
+        updateSelection();
     });
 
     // Preserve unsaved edits when the original form is still open.
