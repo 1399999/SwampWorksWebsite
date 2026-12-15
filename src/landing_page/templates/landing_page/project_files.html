@@ -10,7 +10,7 @@
     {% else %}
         {% url 'landing_page:projects' as back_url %}
     {% endif %}
-    <a id="files-back" href="{{ back_url }}{% if not project_id %}#add-project{% endif %}"
+    <a id="files-back" href="{{ back_url }}{% if not project_id %}?draft={{ request.GET.draft }}#add-project{% endif %}"
        class="btn btn-outline-secondary d-inline-flex align-items-center gap-2" aria-label="Back">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M21 12H3m8-8-8 8 8 8"/>

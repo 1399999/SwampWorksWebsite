@@ -8,6 +8,25 @@ from django.utils import timezone
 from .models import ClubMeeting, DocumentChange
 
 
+class ProjectFilesTests(TestCase):
+    def test_confirmation_locks_only_this_draft(self):
+        self.client.force_login(get_user_model().objects.create_user(username='member'))
+        projects = reverse('landing_page:projects')
+        url = self.client.get(projects).context['files_url']
+        self.assertContains(self.client.get(url), 'Name your project files')
+        self.assertNotContains(self.client.post(url, {'files_name': '  '}), 'File actions')
+        review = self.client.post(url, {'files_name': 'MyProject'})
+        self.assertContains(review, 'Are you sure about that?')
+        self.assertNotContains(review, 'File actions')
+        data = {'files_name': 'MyProject', 'confirm': review.context['confirmation']}
+        self.assertRedirects(self.client.post(url, data), url)
+        self.assertContains(self.client.get(url), 'File actions')
+        self.client.post(url, {'files_name': 'Other'})
+        self.assertIn('MyProject', self.client.session.values())
+        other = self.client.get(projects).context['files_url']
+        self.assertContains(self.client.get(other), 'Name your project files')
+
+
 class CalendarHistoryTests(TestCase):
     def setUp(self):
         self.login_admin('one')

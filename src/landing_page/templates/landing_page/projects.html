@@ -94,7 +94,7 @@
                 {% endfor %}
 
                 <h3 class="h5 mt-4">Add files</h3>
-                {% url 'landing_page:new_project_files' as files_url %}
+                <input type="hidden" name="draft" value="{{ files_draft }}">
                 {% include 'partials/project_files_button.html' %}
 
                 <h3 class="h5 mt-4">Team</h3>

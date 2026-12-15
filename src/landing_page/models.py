@@ -10,6 +10,7 @@ class Project(models.Model):
     ]
 
     title = models.CharField(max_length=200, default='')
+    files_name = models.CharField(max_length=200, blank=True, default='', editable=False)
     description = models.TextField()
     technologies = models.CharField(
         max_length=300,

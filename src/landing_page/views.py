@@ -1,8 +1,10 @@
 import calendar
+from uuid import uuid4
 from datetime import date
 from functools import wraps
 
 from django.conf import settings
+from django.core import signing
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
 from django.http import Http404
@@ -169,8 +171,21 @@ def _save_new_images(project, files):
         ProjectImage.objects.create(project=project, image=uploaded)
 
 
+def _files_draft(request):
+    token = request.GET.get('draft') or request.POST.get('draft')
+    signer = signing.Signer(salt='project-files')
+    if token:
+        try:
+            return signer.unsign(token)
+        except signing.BadSignature:
+            raise Http404
+    return uuid4().hex
+
+
 @login_required_to_post
 def projects(request):
+    draft = _files_draft(request)
+    token = signing.Signer(salt='project-files').sign(draft)
     submitted = False
 
     if request.method == 'POST':
@@ -180,6 +195,7 @@ def projects(request):
         if form.is_valid() and member_formset.is_valid():
             with change(request.user, 'projects', form.instance, 'project submission', admin_only=False):
                 project = form.save(commit=False)
+                project.files_name = request.session.pop('files_' + draft, '')
                 project.is_approved = False
                 project.save()
                 _save_new_images(project, form.cleaned_data['new_images'])
@@ -210,6 +226,8 @@ def projects(request):
         'form': form,
         'member_formset': member_formset,
         'submitted': submitted,
+        'files_draft': token,
+        'files_url': reverse('landing_page:new_project_files') + '?draft=' + token,
     })
 
 
@@ -232,6 +250,24 @@ def project_files(request, project_id=None):
         project = get_object_or_404(Project, pk=project_id)
         if not _can_manage(request, project):
             return redirect('landing_page:projects')
+    else:
+        if not request.GET.get('draft'):
+            token = signing.Signer(salt='project-files').sign(uuid4().hex)
+            return redirect(request.path + '?draft=' + token)
+        key = 'files_' + _files_draft(request)
+        if key not in request.session:
+            name = request.POST.get('files_name', '').strip()
+            valid = 0 < len(name) <= 200 and '\x00' not in name
+            confirmation = None
+            if valid and 'revise' not in request.POST:
+                confirmation = signing.Signer(salt=key).signature(name)
+                if request.POST.get('confirm') == confirmation:
+                    request.session[key] = name
+                    return redirect(request.get_full_path())
+            return render(request, 'landing_page/project_files_name.html', {
+                'name': name, 'confirmation': confirmation,
+                'invalid': request.method == 'POST' and not valid,
+            })
     return render(request, 'landing_page/project_files.html', {'project_id': project_id})
 
 
