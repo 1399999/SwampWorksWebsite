@@ -246,31 +246,42 @@ def project_detail(request, project_id):
 def project_files(request, project_id=None):
     if not request.user.is_authenticated:
         return redirect('landing_page:projects')
+    project = None
     if project_id is not None:
         project = get_object_or_404(Project, pk=project_id)
         if not _can_manage(request, project):
             return redirect('landing_page:projects')
+        key = f'project_files_{project.pk}'
+        files_name = project.files_name.strip()
     else:
         if not request.GET.get('draft'):
             token = signing.Signer(salt='project-files').sign(uuid4().hex)
             return redirect(request.path + '?draft=' + token)
         key = 'files_' + _files_draft(request)
-        if key not in request.session:
-            name = request.POST.get('files_name', '').strip()
-            valid = 0 < len(name) <= 200 and '\x00' not in name
-            confirmation = None
-            if valid and 'revise' not in request.POST:
-                confirmation = signing.Signer(salt=key).signature(name)
-                if request.POST.get('confirm') == confirmation:
+        files_name = request.session.get(key, '')
+
+    if not files_name:
+        name = request.POST.get('files_name', '').strip()
+        valid = 0 < len(name) <= 200 and '\x00' not in name
+        confirmation = None
+        if request.method == 'GET' and project:
+            name = ''.join(project.title.split())
+        elif valid and 'revise' not in request.POST:
+            confirmation = signing.Signer(salt=key).signature(name)
+            if request.POST.get('confirm') == confirmation:
+                if project:
+                    # A second open tab must not overwrite the first confirmed name.
+                    Project.objects.filter(pk=project.pk, files_name=project.files_name).update(files_name=name)
+                else:
                     request.session[key] = name
-                    return redirect(request.get_full_path())
-            return render(request, 'landing_page/project_files_name.html', {
-                'name': name, 'confirmation': confirmation,
-                'invalid': request.method == 'POST' and not valid,
-            })
+                return redirect(request.get_full_path())
+        return render(request, 'landing_page/project_files_name.html', {
+            'name': name, 'confirmation': confirmation,
+            'invalid': request.method == 'POST' and not valid,
+        })
     return render(request, 'landing_page/project_files.html', {
         'project_id': project_id,
-        'files_name': (project.files_name or project.title) if project_id is not None else request.session[key],
+        'files_name': files_name,
     })
 
 

@@ -5,10 +5,32 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import ClubMeeting, DocumentChange
+from .models import ClubMeeting, DocumentChange, Project
 
 
 class ProjectFilesTests(TestCase):
+    def test_existing_project_requires_a_permanent_files_name(self):
+        self.client.force_login(get_user_model().objects.create_user(username='owner', role='admin'))
+        session = self.client.session
+        session['is_admin'] = True
+        session.save()
+        project = Project.objects.create(title='Old Project')
+        url = reverse('landing_page:project_files', args=[project.pk])
+        prompt = self.client.get(url)
+        self.assertContains(prompt, 'value="OldProject"')
+        self.assertNotContains(prompt, 'File actions')
+        review = self.client.post(url, {'files_name': 'Archive'})
+        project.refresh_from_db()
+        self.assertEqual(project.files_name, '')
+        self.assertRedirects(self.client.post(url, {
+            'files_name': 'Archive', 'confirm': review.context['confirmation'],
+        }), url)
+        project.refresh_from_db()
+        self.assertEqual(project.files_name, 'Archive')
+        self.assertEqual(project.title, 'Old Project')
+        self.assertContains(self.client.get(url), 'File actions')
+        self.assertContains(self.client.post(url, {'files_name': 'Other'}), 'Archive')
+
     def test_confirmation_locks_only_this_draft(self):
         self.client.force_login(get_user_model().objects.create_user(username='member'))
         projects = reverse('landing_page:projects')
