@@ -8,6 +8,9 @@
         {% csrf_token %}
         {% if confirmation %}
             <h1 id="prompt" class="h4">Are you sure about that?</h1>
+            {% if use_github %}
+                <p class="text-break">Confirming will immediately create a private GitHub repository at <strong>{{ github_org }}/{{ name }}</strong>{% if not github_org %} (organization missing){% endif %}. It will remain on GitHub even if you leave this page.</p>
+            {% endif %}
             <p>Confirm <strong class="text-break">{{ name }}</strong> as the name for your project files. You cannot change it after confirming.</p>
             <input type="hidden" name="files_name" value="{{ name }}">
             <div class="d-flex justify-content-end gap-2">
@@ -18,8 +21,13 @@
             <h1 id="prompt" class="h4">Name your project files</h1>
             <label class="form-label" for="files-name">Project files name</label>
             <input class="form-control mb-3" type="text" id="files-name" name="files_name"
-                   value="{{ name }}" required maxlength="200" pattern=".*\S.*" autofocus>
-            {% if invalid %}
+                   value="{{ name }}" required maxlength="{% if use_github %}100{% else %}200{% endif %}" pattern=".*\S.*" autofocus>
+            {% if github_error %}
+                <p class="text-danger" role="alert">{{ github_error }}</p>
+            {% endif %}
+            {% if use_github %}
+                <p class="{% if invalid %}text-danger{% else %}text-secondary{% endif %} small">Use 1–100 letters (A–Z, a–z), numbers, periods, underscores or hyphens. Avoid . and .. as names and the .git suffix.</p>
+            {% elif invalid %}
                 <p class="text-danger" role="alert">Enter a name between 1 and 200 characters.</p>
             {% endif %}
             <div class="text-end"><button class="btn btn-primary">Continue</button></div>

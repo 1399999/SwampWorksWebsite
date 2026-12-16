@@ -12,6 +12,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
+from . import github
 from .history import calendar_url, change
 from .forms import (
     ProjectForm, ProjectMemberFormSet, ProjectEditForm, EditMemberFormSet,
@@ -263,12 +264,22 @@ def project_files(request, project_id=None):
     if not files_name:
         name = request.POST.get('files_name', '').strip()
         valid = 0 < len(name) <= 200 and '\x00' not in name
+        use_github = github.enabled()
+        if use_github:
+            valid = valid and github.valid_name(name)
         confirmation = None
         if request.method == 'GET' and project:
             name = ''.join(project.title.split())
         elif valid and 'revise' not in request.POST:
-            confirmation = signing.Signer(salt=key).signature(name)
+            confirmation = signing.Signer(salt=key).signature(f'{use_github}:{settings.GITHUB_ORG}:{name}')
             if request.POST.get('confirm') == confirmation:
+                if use_github:
+                    try:
+                        github.create_repository(name, key, request.user.pk)
+                    except github.RepositoryError as exc:
+                        return render(request, 'landing_page/project_files_name.html', {
+                            'name': name, 'github_error': str(exc), 'use_github': True,
+                        })
                 if project:
                     # A second open tab must not overwrite the first confirmed name.
                     Project.objects.filter(pk=project.pk, files_name=project.files_name).update(files_name=name)
@@ -277,6 +288,7 @@ def project_files(request, project_id=None):
                 return redirect(request.get_full_path())
         return render(request, 'landing_page/project_files_name.html', {
             'name': name, 'confirmation': confirmation,
+            'use_github': use_github, 'github_org': settings.GITHUB_ORG,
             'invalid': request.method == 'POST' and not valid,
         })
     return render(request, 'landing_page/project_files.html', {

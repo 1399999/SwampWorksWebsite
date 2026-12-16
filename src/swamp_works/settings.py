@@ -184,3 +184,8 @@ DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'no-reply@example.com'
 
 # Where new-project notification emails get sent
 ADMIN_EMAIL = os.environ.get('ADMIN_EMAIL', '')
+
+GITHUB_ORG = os.getenv('GITHUB_ORG', '').strip()
+GITHUB_APP_ID = os.getenv('GITHUB_APP_ID', '').strip()
+GITHUB_INSTALLATION_ID = os.getenv('GITHUB_INSTALLATION_ID', '').strip()
+GITHUB_PRIVATE_KEY_PATH = os.getenv('GITHUB_PRIVATE_KEY_PATH', '').strip()

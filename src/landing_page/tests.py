@@ -1,14 +1,59 @@
 from datetime import date, time, timedelta
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from .models import ClubMeeting, DocumentChange, Project
 
 
+@override_settings(GITHUB_ORG='', GITHUB_APP_ID='', GITHUB_INSTALLATION_ID='', GITHUB_PRIVATE_KEY_PATH='')
 class ProjectFilesTests(TestCase):
+    @override_settings(GITHUB_ORG='club', GITHUB_APP_ID='123', GITHUB_INSTALLATION_ID='456',
+                       GITHUB_PRIVATE_KEY_PATH='test.pem')
+    @patch('landing_page.github.cache.add', return_value=True)
+    @patch('landing_page.github.requests.post')
+    @patch('landing_page.github.requests.get')
+    def test_create_private_repository_on_confirmation(self, get, post, cache_add):
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {'account': {'login': 'club', 'type': 'Organization'}}
+        self.client.force_login(get_user_model().objects.create_user(username='student'))
+        url = self.client.get(reverse('landing_page:projects')).context['files_url']
+        review = self.client.post(url, {'files_name': 'MyProject'})
+        self.assertContains(review, 'club/MyProject')
+        post.assert_not_called()
+        auth = Mock(status_code=201)
+        auth.json.return_value = {'token': 'installation-token'}
+        post.side_effect = [auth, Mock(status_code=422), auth, Mock(status_code=201)]
+        data = {'files_name': 'MyProject', 'confirm': review.context['confirmation']}
+        signer = Mock()
+        signer.encode.return_value = 'app-token'
+        with patch.dict('sys.modules', jwt=signer), patch('landing_page.github.Path.read_bytes', return_value=b'key'):
+            self.assertContains(self.client.post(url, data), 'GitHub rejected')
+            self.assertContains(self.client.get(url), 'Name your project files')
+            self.assertRedirects(self.client.post(url, data), url)
+            self.client.post(url, data)
+        self.assertEqual(post.call_count, 4)
+        self.assertEqual(post.call_args_list[0].args[0], 'https://api.github.com/app/installations/456/access_tokens')
+        self.assertEqual(post.call_args_list[0].kwargs['json'], {
+            'permissions': {'repository_creation': 'write'},
+        })
+        self.assertEqual(post.call_args.args[0], 'https://api.github.com/orgs/club/repos')
+        self.assertEqual(post.call_args.kwargs['headers']['Authorization'], 'Bearer installation-token')
+        self.assertEqual(post.call_args.kwargs['json'], {'name': 'MyProject', 'private': True})
+
+    @patch('landing_page.github.requests.get')
+    def test_personal_installation_requires_matching_owner(self, get):
+        from .github import RepositoryError, _repository_path
+
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {'account': {'login': '123456', 'type': 'User'}}
+        self.assertEqual(_repository_path('456', 'jwt', '123456'), '/user/repos')
+        with self.assertRaisesMessage(RepositoryError, 'GITHUB_ORG'):
+            _repository_path('456', 'jwt', 'another-owner')
+
     def test_existing_project_requires_a_permanent_files_name(self):
         self.client.force_login(get_user_model().objects.create_user(username='owner', role='admin'))
         session = self.client.session
