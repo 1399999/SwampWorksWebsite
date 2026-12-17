@@ -269,8 +269,9 @@ def project_files(request, project_id=None):
         if not github.enabled() or not repo_id or not files_name:
             return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
         try:
+            directory = request.POST.get('directory', '')
             if action == 'list':
-                return JsonResponse({'files': github.sync_files(repo_id, files_name)})
+                return JsonResponse({'files': github.sync_files(repo_id, files_name, directory=directory)})
             upload_id = request.POST.get('upload_id', '')
             if (upload_id or action == 'cancel') and not (
                     len(upload_id) == 32 and all(c in '0123456789abcdef' for c in upload_id)):
@@ -280,7 +281,7 @@ def project_files(request, project_id=None):
                 receipt = request.POST.get('receipt')
                 if receipt:
                     try:
-                        filename, current, previous = signing.loads(receipt, salt=scope, max_age=300)
+                        filename, current, previous = signing.loads(receipt, salt=scope, max_age=86400)
                     except signing.BadSignature:
                         return JsonResponse({'error': 'Invalid or expired upload receipt.'}, status=400)
                     github.cancel_saved_upload(repo_id, files_name, filename, current, previous)
@@ -291,11 +292,13 @@ def project_files(request, project_id=None):
                 return JsonResponse({'error': 'Choose a file first.'}, status=400)
             upload = request.FILES['file']
             previous = request.POST.get('sha', '')
-            result = github.sync_files(repo_id, files_name, upload, previous, cancel_key=scope if upload_id else None)
+            result = github.sync_files(repo_id, files_name, upload, previous, directory=directory,
+                                       cancel_key=scope if upload_id else None)
             if not result:
                 return JsonResponse({'cancelled': True})
             if upload_id:
-                result['receipt'] = signing.dumps([upload.name, result['sha'], previous], salt=scope)
+                path = f'{directory}/{upload.name}' if directory else upload.name
+                result['receipt'] = signing.dumps([path, result['sha'], previous], salt=scope)
             return JsonResponse(result)
         except github.RepositoryError as exc:
             return JsonResponse({'error': str(exc)}, status=400)

@@ -5,7 +5,7 @@
 
 {% block content %}
 <main class="p-2 p-sm-3">
-    <header class="d-flex align-items-center gap-2 gap-sm-3 mb-3">
+    <header class="d-flex flex-wrap align-items-center gap-2 gap-sm-3 mb-3">
     {% if project_id %}
         {% url 'landing_page:edit_project' project_id as back_url %}
     {% else %}
@@ -18,16 +18,22 @@
         </svg>
         <span class="d-none d-sm-inline">Back</span>
     </a>
-    <h1 class="h5 mb-0 text-truncate me-auto" title="{{ files_name }}">{{ files_name }}</h1>
+    <h1 id="breadcrumbs" class="h5 mb-0 text-break me-auto" title="{{ files_name }}">{{ files_name }}</h1>
     <nav class="d-flex flex-shrink-0 justify-content-end gap-2" aria-label="File actions">
         <div class="dropdown">
-            <button type="button" class="btn btn-primary" data-picker="files" disabled>
+            <button type="button" id="upload-menu" class="btn btn-primary dropdown-toggle"
+                    data-bs-toggle="dropdown" aria-expanded="false" disabled>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                     <path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/>
                 </svg>
                 <span class="visually-hidden d-sm-none">Upload</span><span class="d-none d-sm-inline">Upload</span>
             </button>
+            <div class="dropdown-menu" aria-labelledby="upload-menu">
+                <button type="button" class="dropdown-item" data-picker="files">Upload files</button>
+                <button type="button" class="dropdown-item" data-picker="folders">Upload folder</button>
+            </div>
             <input hidden type="file" id="files" multiple {% if not sync_enabled %}disabled{% endif %}>
+            <input hidden type="file" id="folders" webkitdirectory multiple {% if not sync_enabled %}disabled{% endif %}>
         </div>
         <button type="button" class="btn btn-outline-secondary" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -45,7 +51,7 @@
     </header>
     {% csrf_token %}
     <p id="sync-status" role="status" class="small text-secondary">
-        {% if sync_enabled %}Loading GitHub files…{% else %}Uploads disabled. GitHub is unavailable.{% endif %}
+        {% if sync_enabled %}Loading GitHub files.{% else %}Uploads disabled. GitHub is unavailable.{% endif %}
     </p>
     <div class="table-responsive border rounded">
         <table class="table table-bordered align-middle mb-0" aria-label="Project files">
@@ -66,6 +72,9 @@
         </table>
     </div>
     <style>
+        html { scrollbar-gutter: stable; }
+        #sync-status.uploading { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #files-back.closes-tab { border-color: #e4c764; }
         [data-sort] { background:none; border:0; padding:0; color:inherit; font:inherit; text-align:left; width:100%; }
         [data-sort]::after { content:"↕"; margin-left:.5rem; opacity:.55; }
         [aria-sort="ascending"] [data-sort]::after { content:"↑"; opacity:1; }
@@ -73,7 +82,7 @@
         [data-sort]:hover { text-decoration:underline; }
         .upload-line { display:grid; grid-template-columns:minmax(7rem,1fr) minmax(8rem,2fr) auto auto; gap:1rem; align-items:center; }
         .upload-line span { overflow-wrap:anywhere; }
-        .upload-line output { font-variant-numeric:tabular-nums; white-space:nowrap; }
+        .upload-line output { font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
         .upload-line progress { width:100%; accent-color:#16834a; }
         #file-list .uploaded > td { animation:upload-success 1.2s ease-out; }
         @keyframes upload-success { 0%, 15% { background-color:#9de7b6; } }
@@ -98,10 +107,9 @@
         selections.forEach(box => { box.checked = selectAll.checked; });
         updateSelection();
     });
-    document.querySelector('[data-picker="files"]').addEventListener('click', () => picker.click());
     const syncEnabled = {{ sync_enabled|yesno:"true,false" }};
     const syncStatus = document.getElementById('sync-status');
-    const uploadButton = document.querySelector('[data-picker="files"]');
+    const uploadButton = document.getElementById('upload-menu');
     const versions = new Map();
 
     function requestBody(action, id) {
@@ -112,8 +120,9 @@
         return body;
     }
 
-    async function githubRequest(action, id, receipt) {
+    async function githubRequest(action, id, receipt, folder = '') {
         const body = requestBody(action, id);
+        if (folder) body.append('directory', folder);
         if (receipt) body.append('receipt', receipt);
         const response = await fetch(location.href, {method: 'POST', body, redirect: 'error'});
         if (!response.headers.get('content-type')?.includes('application/json')) {
@@ -150,7 +159,7 @@
             const active = button.dataset.sort === sortKey;
             const next = !active ? 'Sort ascending' : direction === 1 ? 'Sort descending' : 'Restore default order';
             button.title = next;
-            button.setAttribute('aria-label', button.textContent + ' — ' + next);
+            button.setAttribute('aria-label', button.textContent + ' - ' + next);
             if (active) button.parentElement.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
             else button.parentElement.removeAttribute('aria-sort');
         });
@@ -181,9 +190,9 @@
         while (row.cells.length > 1) row.deleteCell(1);
         const values = [
                 file.name,
-                file.type || file.name.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || 'Unknown',
-                added == null ? '—' : dateFormat.format(added),
-                file.size.toLocaleString() + (file.size === 1 ? ' byte' : ' bytes'),
+                file.directory ? 'Folder' : file.type || file.name.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || 'Unknown',
+                added == null ? '-' : dateFormat.format(added),
+                file.directory ? '—' : file.size.toLocaleString() + (file.size === 1 ? ' byte' : ' bytes'),
                 '',
             ];
         versions.set(file.name, {row, sha, name: file.name, type: values[1], added, size: file.size});
@@ -194,54 +203,175 @@
         return row;
     }
 
-    if (syncEnabled) {
-        uploadButton.disabled = true;
-        githubRequest('list').then(({files}) => {
-            files.forEach(file => showFile(file, file.sha));
-            if (direction) orderFiles();
-            syncStatus.textContent = 'Uploads commit directly to GitHub · 10 MiB per file';
-            uploadButton.disabled = false;
-        }).catch(error => {
-            syncStatus.textContent = 'Could not load files. ' + error.message + ' You can still try uploading new files.';
-            // A PUT without a file SHA cannot overwrite an existing GitHub file.
-            uploadButton.disabled = false;
+    const folderPicker = document.getElementById('folders');
+    const crumbs = document.getElementById('breadcrumbs');
+    const repo = crumbs.textContent;
+    const pending = document.getElementById('pending-files');
+    const directories = new Map();
+    const join = (parent, name) => parent ? parent + '/' + name : name;
+    const parentOf = path => path.split('/').slice(0, -1).join('/');
+    const leaf = path => path.split('/').pop();
+    const within = (path, dir) => !dir || path.startsWith(dir + '/');
+    let directory = '';
+    let jobs = [];
+    const folderJobs = new Map();
+    let active = null;
+    let progressRows = [];
+    let navigation = 0;
+
+    const backButton = document.getElementById('files-back');
+    function updateBackButton() {
+        const closesTab = !history.state?.hasPreviousFolder;
+        backButton.classList.toggle('closes-tab', closesTab);
+        backButton.title = closesTab ? 'Close files tab' : 'Back to previous folder';
+        backButton.setAttribute('aria-label', backButton.title);
+    }
+
+    function folderLink(path, label) {
+        const link = document.createElement('a');
+        const url = new URL(location.href);
+        if (path) url.searchParams.set('folder', path);
+        else url.searchParams.delete('folder');
+        link.href = url.href;
+        link.textContent = label;
+        link.addEventListener('click', event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            if (path === directory) return;
+            history.pushState({hasPreviousFolder: true}, '', link.href);
+            openDirectory();
+        });
+        return link;
+    }
+
+    function updateButtons() {
+        uploadButton.disabled = !syncEnabled || jobs.length > 0 || !directories.has(directory);
+    }
+
+    async function openDirectory() {
+        updateBackButton();
+        const serial = ++navigation;
+        versions.clear();
+        directory = new URL(location.href).searchParams.get('folder') || '';
+        crumbs.replaceChildren(folderLink('', repo));
+        let path = '';
+        for (const part of directory.split('/').filter(Boolean)) {
+            path = join(path, part);
+            crumbs.append(' / ', folderLink(path, part));
+        }
+        document.title = join(repo, directory);
+        render();
+        if (!directories.has(directory)) {
+            syncStatus.textContent = 'Loading GitHub files…';
+            try {
+                const {files} = await githubRequest('list', null, null, directory);
+                if (serial !== navigation) return;
+                directories.set(directory, new Map(files.map(file => [file.name, file])));
+                render();
+            } catch (error) {
+                if (serial === navigation) syncStatus.textContent = error.message;
+                return;
+            }
+        }
+        syncStatus.textContent = jobs.length ? 'Uploading files…' : 'Uploads commit directly to GitHub · 10 MiB per file';
+    }
+
+    function cancelGroup(group) {
+        for (const job of group) {
+            job.cancelled = true;
+            if (!job.finished && job !== active) job.removed = true;
+            if (job === active) githubRequest('cancel', job.id).catch(() => {});
+        }
+        render();
+    }
+
+    function refreshProgress() {
+        for (const {group, bar, count, button} of progressRows) {
+            const total = group.reduce((sum, job) => sum + job.file.size, 0);
+            const sent = group.reduce((sum, job) => sum + job.sent, 0);
+            const cancelling = group.every(job => job.cancelled);
+            button.disabled = cancelling;
+            bar.value = total ? Math.floor(100 * sent / total) : 0;
+            count.textContent = cancelling ? 'Cancelling…' : bar.value + '% · ' +
+                sent.toLocaleString() + ' / ' + total.toLocaleString() + ' bytes';
+        }
+    }
+
+    function render(highlight = false) {
+        const checked = new Set([...versions.values()].filter(v => v.row.cells[0].firstChild.checked).map(v => v.name));
+        list.replaceChildren();
+        pending.replaceChildren();
+        selections.length = 0;
+        versions.clear();
+        progressRows = [];
+        const groups = new Map();
+        for (const job of jobs) {
+            if (!within(job.path, directory) || job.removed) continue;
+            const name = job.path.slice(directory ? directory.length + 1 : 0).split('/')[0];
+            if (!groups.has(name)) groups.set(name, []);
+            groups.get(name).push(job);
+        }
+        for (const file of directories.get(directory)?.values() || []) {
+            const row = showFile(file, file.sha);
+            row.cells[0].firstChild.checked = checked.has(file.name);
+            if (file.directory) row.cells[1].replaceChildren(folderLink(join(directory, file.name), file.name));
+            if (highlight && file.fresh) row.classList.add('uploaded');
+            file.fresh = false;
+        }
+        updateSelection();
+        if (direction) orderFiles();
+        for (const [name, group] of groups) {
+            if (!group.some(j => !j.finished || (j.cancelled && j.receipt && !j.undoFailed))) continue;
+            const path = join(directory, name);
+            const folder = group[0].path !== path;
+            const row = pending.insertRow();
+            const cell = row.insertCell();
+            cell.colSpan = 6;
+            cell.innerHTML = '<div class="upload-line"><span></span><progress max="100" value="0"></progress>' +
+                '<output></output><button type="button" class="btn btn-sm btn-outline-danger">Cancel</button></div>';
+            cell.querySelector('span').append(folder ? folderLink(path, name + '/') : name);
+            const bar = cell.querySelector('progress');
+            const button = cell.querySelector('button');
+            bar.setAttribute('aria-label', 'Uploading ' + name);
+            button.setAttribute('aria-label', 'Cancel upload of ' + name);
+            button.onclick = () => cancelGroup(group);
+            const count = cell.querySelector('output');
+            const total = group.reduce((sum, job) => sum + job.file.size, 0);
+            count.style.width = (18 + 2 * total.toLocaleString().length) + 'ch';
+            progressRows.push({row, group, bar, button, count});
+        }
+        refreshProgress();
+        updateButtons();
+    }
+
+    function remember(job, result) {
+        const {file, path} = job;
+        job.receipt = result.receipt;
+        job.sent = file.size;
+        directories.get(parentOf(path)).set(file.name, {
+            name:file.name, size:file.size, type:file.type, sha:result.sha, date_added:result.date_added, fresh:true
         });
     }
 
-    function queueFile(file) {
-        const row = document.getElementById('pending-files').insertRow();
-        const cell = row.insertCell();
-        cell.colSpan = 6;
-        cell.innerHTML = '<div class="upload-line"><span></span><progress max="100" value="0"></progress>' +
-            '<output></output><button type="button" class="btn btn-sm btn-outline-danger">Cancel</button></div>';
-        cell.querySelector('span').textContent = file.name;
-        const bar = cell.querySelector('progress');
-        const count = cell.querySelector('output');
-        const button = cell.querySelector('button');
-        bar.setAttribute('aria-label', 'Uploading ' + file.name);
-        button.setAttribute('aria-label', 'Cancel upload of ' + file.name);
-        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-        const job = {file, row, id, cancelled: false, active: false};
-        job.progress = (fraction, saving = false) => {
-            if (job.cancelled) return;
-            bar.value = Math.floor(100 * fraction);
-            count.textContent = bar.value + '% · ' + Math.floor(file.size * fraction).toLocaleString() +
-                ' / ' + file.size.toLocaleString() + ' bytes' + (saving ? ' · Saving to GitHub' : '');
-        };
-        job.progress(0);
-        button.onclick = () => {
-            job.cancelled = true;
-            if (!job.active) return row.remove();
-            button.disabled = true;
-            count.textContent = 'Cancelling…';
-            // Keep the response open to undo any commit already in flight.
-            githubRequest('cancel', id).catch(() => { count.textContent = 'Waiting to undo upload…'; });
-        };
-        return job;
+    // Publish a folder row only once all of its children have settled.
+    function finishFolders() {
+        for (const [path, children] of folderJobs) {
+            if (children.some(j => !j.finished)) continue;
+            const saved = children.filter(j => j.receipt);
+            const parent = directories.get(parentOf(path));
+            if (saved.length && !parent.has(leaf(path))) {
+                const last = saved[saved.length - 1];
+                parent.set(leaf(path), {name:leaf(path), directory:true, size:null, fresh:true,
+                    date_added:directories.get(parentOf(last.path)).get(last.file.name).date_added});
+            } else if (!saved.length) {
+                parent.delete(leaf(path));
+            }
+        }
     }
 
     function uploadFile(job, sha) {
         const body = requestBody('upload', job.id);
+        body.append('directory', parentOf(job.path));
         if (sha) body.append('sha', sha);
         body.append('file', job.file);
         return new Promise((resolve, reject) => {
@@ -249,9 +379,16 @@
             xhr.open('POST', location.href);
             xhr.responseType = 'json';
             xhr.upload.onprogress = event => {
-                if (event.lengthComputable && event.total) job.progress(event.loaded / event.total);
+                if (event.lengthComputable && event.total) {
+                    job.sent = Math.floor(job.file.size * event.loaded / event.total);
+                    refreshProgress();
+                }
             };
-            xhr.upload.onload = () => job.progress(1, true);
+            xhr.upload.onload = () => {
+                job.sent = job.file.size;
+                syncStatus.textContent = 'Saving to GitHub · ' + job.path;
+                refreshProgress();
+            };
             xhr.onload = () => {
                 const data = xhr.response;
                 if (xhr.status === 200 && (data?.sha || data?.cancelled)) resolve(data);
@@ -262,63 +399,142 @@
         });
     }
 
-    picker.addEventListener('change', async () => {
-        const jobs = Array.from(picker.files, queueFile);
-        picker.value = '';
-        uploadButton.disabled = true;
+    async function startBatch(input) {
+        const files = Array.from(input.files);
+        input.value = '';
+        if (jobs.length || !directories.has(directory)) return;
         const errors = [];
-        let saved = 0, cancelled = 0;
-        for (const job of jobs) {
-            if (job.cancelled) { cancelled++; continue; }
-            const {file, row} = job;
-            if (document.documentElement.scrollHeight > window.innerHeight) {
-                row.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+        const base = directory;
+        const entries = directories.get(base);
+        for (const file of files) {
+            const relative = file.webkitRelativePath || file.name;
+            const parts = relative.split('/');
+            if (parts.some(part => !part || ['.', '..', '.git', '.github'].includes(part.toLowerCase()))) {
+                errors.push('Skipped reserved path ' + relative);
+                continue;
             }
-            const previous = versions.get(file.name);
-            try {
-                if (previous && !confirm('Replace ' + file.name + ' on GitHub?')) { cancelled++; continue; }
-                if (file.size > 10 * 1024 * 1024) throw new Error('Exceeds 10 MiB.');
-                syncStatus.textContent = 'Uploading ' + file.name + '…';
-                job.active = true;
-                const result = await uploadFile(job, previous?.sha);
-                if (job.cancelled || result.cancelled) {
-                    if (result.sha) {
-                        if (!result.receipt) throw new Error('Cancellation unconfirmed. Refresh to check GitHub.');
-                        await githubRequest('cancel', job.id, result.receipt);
-                    }
-                    cancelled++;
-                    continue;
-                }
-                const completed = showFile(file, result.sha, result.date_added);
-                if (direction) orderFiles();
-                completed.classList.add('uploaded');
-                completed.addEventListener('animationend', () => completed.classList.remove('uploaded'), {once:true});
-                saved++;
-            } catch (error) {
-                errors.push(file.name + ' - ' + error.message);
-            } finally {
-                row.remove();
+            const existing = entries.get(parts[0]);
+            if (existing && (parts.length > 1 || existing.directory)) {
+                syncStatus.textContent = parts[0] + ' already exists. Choose a different folder name.';
+                jobs = [];
+                return;
+            }
+            const path = join(base, relative);
+            const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+            jobs.push({path, base, file, id, previous:existing, sent:0});
+        }
+        for (const job of jobs) {
+            for (let path = parentOf(job.path); path !== base; path = parentOf(path)) {
+                if (!folderJobs.has(path)) folderJobs.set(path, []);
+                folderJobs.get(path).push(job);
+                if (!directories.has(path)) directories.set(path, new Map());
             }
         }
-        uploadButton.disabled = false;
+        syncStatus.classList.add('uploading');
+        render();
+        let lastScrolledRow;
+        for (const job of jobs) {
+            if (job.cancelled) {
+                job.finished = true;
+                job.removed = true;
+                continue;
+            }
+            active = job;
+            const current = progressRows.find(item => item.group.includes(job));
+            if (current && current.row !== lastScrolledRow && document.documentElement.scrollHeight > window.innerHeight) {
+                lastScrolledRow = current.row;
+                current.row.scrollIntoView({block:'nearest', inline:'nearest', behavior:'smooth'});
+            }
+            try {
+                if (job.file.size > 10 * 1024 * 1024) throw new Error('Exceeds 10 MiB.');
+                if (job.previous && !confirm('Replace ' + job.path + ' on GitHub?')) {
+                    job.cancelled = true;
+                } else {
+                    syncStatus.textContent = 'Uploading ' + job.path + '…';
+                    const result = await uploadFile(job, job.previous?.sha);
+                    if (result.cancelled) job.cancelled = true;
+                    else remember(job, result);
+                }
+            } catch (error) {
+                errors.push(job.path + ' — ' + error.message);
+            }
+            active = null;
+            job.finished = true;
+            // A folder cancellation includes children already committed earlier in this batch.
+            let undo;
+            while ((undo = jobs.find(j => j.cancelled && j.receipt && !j.undoFailed))) {
+                try {
+                    await githubRequest('cancel', undo.id, undo.receipt);
+                    const parent = directories.get(parentOf(undo.path));
+                    if (undo.previous) parent.set(undo.file.name, undo.previous);
+                    else parent.delete(undo.file.name);
+                    undo.receipt = null;
+                } catch (error) {
+                    undo.undoFailed = true;
+                    errors.push(undo.path + ' — ' + error.message);
+                }
+            }
+            finishFolders();
+            if (job.cancelled && !job.receipt) job.removed = true;
+            // Keep the same progress bar and cancel button while a folder is in flight.
+            const visible = progressRows.find(item => item.group.includes(job));
+            if (!job.cancelled && visible?.group.some(child => !child.finished && !child.cancelled)) {
+                refreshProgress();
+            } else {
+                render(true);
+            }
+        }
+        if (jobs.some(j => j.removed)) { finishFolders(); render(true); }
+        const saved = jobs.filter(j => j.receipt).length;
+        const cancelled = jobs.filter(j => j.cancelled && !j.receipt).length;
+        jobs = [];
+        let destination = directory;
+        for (const path of folderJobs.keys()) {
+            if (directories.get(path).size === 0) {
+                directories.delete(path);
+                if (within(destination, path) || destination === path) destination = parentOf(path);
+            }
+        }
+        folderJobs.clear();
+        if (destination !== directory) {
+            const url = new URL(location.href);
+            if (destination) url.searchParams.set('folder', destination);
+            else url.searchParams.delete('folder');
+            history.replaceState(history.state, '', url);
+            await openDirectory();
+        }
+        updateButtons();
+        syncStatus.classList.remove('uploading');
         syncStatus.textContent = [saved + ' file(s) synced to GitHub.',
             cancelled ? cancelled + ' cancelled.' : '', ...errors].join(' ');
-    });
+    }
 
-    // Preserve unsaved edits when the original form is still open.
-    document.getElementById('files-back').addEventListener('click', event => {
-        const destination = new URL(event.currentTarget.href);
-        const source = window.opener;
-        if (!source || source.closed) return;
-        try {
-            if (source.location.origin !== destination.origin ||
-                source.location.pathname !== destination.pathname) return;
-        } catch {
-            return; // The original tab navigated to a different site.
+    picker.addEventListener('change', () => startBatch(picker));
+    folderPicker.addEventListener('change', () => startBatch(folderPicker));
+    document.querySelectorAll('[data-picker]').forEach(button => {
+        button.addEventListener('click', () => {
+            if (!uploadButton.disabled) document.getElementById(button.dataset.picker).click();
+        });
+    });
+    window.addEventListener('popstate', openDirectory);
+    window.addEventListener('beforeunload', event => {
+        if (jobs.length) {
+            event.preventDefault();
+            event.returnValue = true;
         }
+    });
+    if (syncEnabled) openDirectory();
+    else updateBackButton();
+
+    backButton.addEventListener('click', event => {
         event.preventDefault();
-        source.focus();
+        if (history.state?.hasPreviousFolder) {
+            history.back();
+            return;
+        }
         window.close();
+        // A browser may refuse to close a manually opened tab.
+        if (!window.closed && !window.opener && !jobs.length) location.assign(backButton.href);
     });
 </script>
 {% endblock content %}

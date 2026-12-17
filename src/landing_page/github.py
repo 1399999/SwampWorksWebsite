@@ -157,7 +157,7 @@ def cancel_saved_upload(repo_id, name, filename, current, previous):
     try:
         options = _contents_options(repo_id, name, 'write')
         base = f'https://api.github.com/repos/{settings.GITHUB_ORG}/{name}'
-        url = base + '/contents/' + quote(filename, safe='')
+        url = base + '/contents/' + quote(filename, safe='/')
         body = {'message': f'Cancel upload of {filename}', 'sha': current}
         if previous:
             blob = requests.get(base + '/git/blobs/' + previous, **options)
@@ -194,7 +194,16 @@ def _file_date(repo_id, item, url, options):
         return None
 
 
-def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None):
+def validate_directory(directory):
+    if directory and (len(directory) > 4096 or any(
+            part.lower() in {'', '.', '..', '.git', '.github'} or re.search(r'[\\\x00-\x1f]', part)
+            for part in directory.split('/'))):
+        raise RepositoryError('Invalid or reserved folder path.')
+
+
+def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None, directory=''):
+    validate_directory(directory)
+    prefix = directory + '/' if directory else ''
     if not repo_id or not valid_name(name):
         raise RepositoryError('This project has no verified GitHub repository.')
     if upload is not None:
@@ -209,7 +218,7 @@ def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None):
         options = _contents_options(repo_id, name, 'write' if upload is not None else 'read')
         url = f'https://api.github.com/repos/{settings.GITHUB_ORG}/{name}/contents'
         if upload is None:
-            result = requests.get(url, **options)
+            result = requests.get(url + ('/' + quote(directory, safe='/') if directory else ''), **options)
             if result.status_code == 404:
                 # A newly created repository may have no default branch yet.
                 if 'empty' in result.json().get('message', '').lower():
@@ -218,23 +227,35 @@ def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None):
                 if commits.status_code == 409 and 'empty' in commits.json().get('message', '').lower():
                     return []
             if result.status_code == 200:
-                return [dict(name=item['name'], size=item['size'], sha=item['sha'],
-                             date_added=_file_date(repo_id, item, url, options))
-                        for item in result.json() if item['type'] == 'file']
+                entries = result.json()
+                if not isinstance(entries, list):
+                    raise RepositoryError('This path is not a folder.')
+                files = []
+                for item in entries:
+                    if item['type'] not in ('file', 'dir') or not item.get('name'):
+                        continue
+                    path = prefix + item['name']
+                    entry = dict(name=item['name'], size=item['size'], sha=item['sha'],
+                                 date_added=_file_date(repo_id, dict(item, name=path), url, options))
+                    if item['type'] == 'dir':
+                        entry.update(directory=True, size=None)
+                    files.append(entry)
+                return files
         else:
-            body = {'message': f'Upload {upload.name} via SwampWorks',
+            path = prefix + upload.name
+            body = {'message': f'Upload {path} via SwampWorks',
                     'content': base64.b64encode(upload.read()).decode('ascii')}
             if sha:
                 body['sha'] = sha
             if cancel_key and cache.get(cancel_key):
                 return None
-            result = requests.put(url + '/' + quote(upload.name, safe=''), json=body, **options)
+            result = requests.put(url + '/' + quote(path, safe='/'), json=body, **options)
             if result.status_code in (200, 201):
                 saved = result.json()
                 current = saved['content']['sha']
                 date = saved.get('commit', {}).get('committer', {}).get('date')
                 if date:
-                    cache.set(_date_key(repo_id, upload.name, current), date, timeout=86400)
+                    cache.set(_date_key(repo_id, path, current), date, timeout=86400)
                 return {'sha': current, 'date_added': date}
             if result.status_code in (409, 422):
                 raise RepositoryError('GitHub rejected this file or its version changed. Refresh before retrying.')

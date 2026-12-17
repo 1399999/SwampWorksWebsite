@@ -15,6 +15,34 @@ class ProjectFilesTests(TestCase):
     @override_settings(GITHUB_ORG='club')
     @patch('landing_page.github._contents_options', return_value={})
     @patch('landing_page.github.requests')
+    def test_nested_upload_listing_and_cancel(self, requests, options):
+        from .github import cancel_saved_upload, sync_files, RepositoryError
+
+        requests.RequestException = OSError
+        for directory in ('../outside', 'a//b', '/root', 'a/.git', '.github/workflows', 'a\\b'):
+            with self.assertRaises(RepositoryError):
+                sync_files(123, 'Boat', directory=directory)
+        options.assert_not_called()
+        requests.put.return_value.status_code = 201
+        requests.put.return_value.json.return_value = {'content': {'sha': 'abc'}}
+        sync_files(123, 'Boat', SimpleUploadedFile('a.txt', b'a'), directory='top #/sub')
+        path = 'https://api.github.com/repos/club/Boat/contents/top%20%23/sub/a.txt'
+        self.assertEqual(requests.put.call_args.args[0], path)
+        requests.get.return_value.status_code = 200
+        requests.get.return_value.json.side_effect = [
+            [{'name': 'sub', 'type': 'dir', 'sha': 'tree', 'size': 0}],
+            [{'commit': {'committer': {'date': '2026-01-01T12:00:00Z'}}}],
+        ]
+        folders = sync_files(123, 'Boat', directory='top #')
+        self.assertTrue(folders[0]['directory'])
+        self.assertEqual(requests.get.call_args.kwargs['params']['path'], 'top #/sub')
+        requests.delete.return_value.status_code = 200
+        cancel_saved_upload(123, 'Boat', 'top #/sub/a.txt', 'abc', '')
+        self.assertEqual(requests.delete.call_args.args[0], path)
+
+    @override_settings(GITHUB_ORG='club')
+    @patch('landing_page.github._contents_options', return_value={})
+    @patch('landing_page.github.requests')
     def test_cancel_saved_upload(self, requests, options):
         from .github import cancel_saved_upload, RepositoryError
 
