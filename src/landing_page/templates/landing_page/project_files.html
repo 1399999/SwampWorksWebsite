@@ -54,10 +54,10 @@
                     <th scope="col">
                         <input class="form-check-input" type="checkbox" id="select-all" aria-label="Select all files" disabled>
                     </th>
-                    <th scope="col">File name</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Last modified</th>
-                    <th scope="col">Size</th>
+                    <th scope="col"><button type="button" data-sort="name">File name</button></th>
+                    <th scope="col"><button type="button" data-sort="type">Type</button></th>
+                    <th scope="col"><button type="button" data-sort="added">Date added</button></th>
+                    <th scope="col"><button type="button" data-sort="size">Size</button></th>
                     <th scope="col">Actions</th>
                 </tr>
             </thead>
@@ -66,6 +66,11 @@
         </table>
     </div>
     <style>
+        [data-sort] { background:none; border:0; padding:0; color:inherit; font:inherit; text-align:left; width:100%; }
+        [data-sort]::after { content:"↕"; margin-left:.5rem; opacity:.55; }
+        [aria-sort="ascending"] [data-sort]::after { content:"↑"; opacity:1; }
+        [aria-sort="descending"] [data-sort]::after { content:"↓"; opacity:1; }
+        [data-sort]:hover { text-decoration:underline; }
         .upload-line { display:grid; grid-template-columns:minmax(7rem,1fr) minmax(8rem,2fr) auto auto; gap:1rem; align-items:center; }
         .upload-line span { overflow-wrap:anywhere; }
         .upload-line output { font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -119,7 +124,49 @@
         return result;
     }
 
-    function showFile(file, sha) {
+    const sortButtons = document.querySelectorAll('button[data-sort]');
+    const collator = new Intl.Collator(undefined, {sensitivity: 'base', numeric: true});
+    let sortKey = null;
+    let direction = 0;
+
+    function orderFiles() {
+        // Map insertion order preserves the original position even on replacement.
+        const entries = Array.from(versions.values());
+        if (direction) {
+            entries.sort((a, b) => {
+                const left = a[sortKey], right = b[sortKey];
+                // GitHub's directory listing omits modification timestamps.
+                if (left == null || right == null) return Number(left == null) - Number(right == null);
+                return direction * (typeof left === 'number' ? left - right : collator.compare(left, right));
+            });
+        }
+        entries.forEach(({row}, index) => {
+            if (list.rows[index] !== row) list.insertBefore(row, list.rows[index]);
+        });
+    }
+
+    function updateSortButtons() {
+        sortButtons.forEach(button => {
+            const active = button.dataset.sort === sortKey;
+            const next = !active ? 'Sort ascending' : direction === 1 ? 'Sort descending' : 'Restore default order';
+            button.title = next;
+            button.setAttribute('aria-label', button.textContent + ' — ' + next);
+            if (active) button.parentElement.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+            else button.parentElement.removeAttribute('aria-sort');
+        });
+    }
+
+    sortButtons.forEach(button => button.addEventListener('click', () => {
+        direction = sortKey !== button.dataset.sort ? 1 : direction === 1 ? -1 : 0;
+        sortKey = direction ? button.dataset.sort : null;
+        updateSortButtons();
+        orderFiles();
+    }));
+    updateSortButtons();
+
+    function showFile(file, sha, dateAdded = file.date_added) {
+        const timestamp = Date.parse(dateAdded);
+        const added = Number.isFinite(timestamp) ? timestamp : null;
         let row = versions.get(file.name)?.row;
         if (!row) {
             const box = document.createElement('input');
@@ -131,15 +178,15 @@
             row = list.insertRow();
             row.insertCell().append(box);
         }
-        versions.set(file.name, {row, sha});
         while (row.cells.length > 1) row.deleteCell(1);
         const values = [
                 file.name,
                 file.type || file.name.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || 'Unknown',
-                file.lastModified == null ? '—' : dateFormat.format(file.lastModified),
+                added == null ? '—' : dateFormat.format(added),
                 file.size.toLocaleString() + (file.size === 1 ? ' byte' : ' bytes'),
                 '',
             ];
+        versions.set(file.name, {row, sha, name: file.name, type: values[1], added, size: file.size});
         values.forEach(value => {
             row.insertCell().textContent = value;
         });
@@ -151,6 +198,7 @@
         uploadButton.disabled = true;
         githubRequest('list').then(({files}) => {
             files.forEach(file => showFile(file, file.sha));
+            if (direction) orderFiles();
             syncStatus.textContent = 'Uploads commit directly to GitHub · 10 MiB per file';
             uploadButton.disabled = false;
         }).catch(error => {
@@ -241,7 +289,8 @@
                     cancelled++;
                     continue;
                 }
-                const completed = showFile(file, result.sha);
+                const completed = showFile(file, result.sha, result.date_added);
+                if (direction) orderFiles();
                 completed.classList.add('uploaded');
                 completed.addEventListener('animationend', () => completed.classList.remove('uploaded'), {once:true});
                 saved++;

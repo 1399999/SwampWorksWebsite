@@ -36,7 +36,7 @@ class ProjectFilesTests(TestCase):
 
     @override_settings(GITHUB_ORG='club')
     @patch('landing_page.github.cancel_saved_upload')
-    @patch('landing_page.github.sync_files', return_value='a' * 40)
+    @patch('landing_page.github.sync_files', return_value={'sha': 'a' * 40})
     def test_cancel_requires_matching_upload_receipt(self, sync, undo):
         self.client.force_login(get_user_model().objects.create_user(username='editor', role='admin'))
         session = self.client.session
@@ -137,7 +137,7 @@ class ProjectFilesTests(TestCase):
         self.assertEqual(post.call_args.args[0], 'https://api.github.com/orgs/club/repos')
         self.assertEqual(post.call_args.kwargs['headers']['Authorization'], 'Bearer installation-token')
         self.assertEqual(post.call_args.kwargs['json'], {'name': 'MyProject', 'private': True, 'auto_init': True})
-        with patch('landing_page.github.sync_files', return_value='a' * 40) as sync:
+        with patch('landing_page.github.sync_files', return_value={'sha': 'a' * 40}) as sync:
             response = self.client.post(url, {'action': 'upload', 'file': SimpleUploadedFile('x', b'x')})
             self.assertEqual(response.json()['sha'], 'a' * 40)
             self.assertEqual(sync.call_args.args[:2], (789, 'MyProject'))
@@ -163,19 +163,28 @@ class ProjectFilesTests(TestCase):
         self.assertEqual(self.client.post(url, {'action': 'list'}).json()['files'], [])
         requests.get.return_value.status_code = 200
         entry = dict(name='a #.bin', size=2, sha='a' * 40)
-        requests.get.return_value.json.return_value = [dict(entry, type='file'), {'type': 'dir'}]
-        self.assertEqual(self.client.post(url, {'action': 'list'}).json()['files'], [entry])
+        old_date = '2026-01-02T15:00:00Z'
+        new_date = '2026-03-05T16:30:00Z'
+        requests.get.return_value.json.side_effect = [
+            [dict(entry, type='file'), {'type': 'dir'}],
+            [{'commit': {'committer': {'date': old_date}}}],
+        ]
+        self.assertEqual(self.client.post(url, {'action': 'list'}).json()['files'], [dict(entry, date_added=old_date)])
+        self.assertEqual(requests.get.call_args.kwargs['params'], {'path': entry['name'], 'per_page': 1})
         requests.put.return_value.status_code = 200
-        requests.put.return_value.json.return_value = {'content': {'sha': 'b' * 40}}
+        requests.put.return_value.json.return_value = {
+            'content': {'sha': 'b' * 40}, 'commit': {'committer': {'date': new_date}}}
         data = {'action': 'upload', 'sha': entry['sha'], 'repo_id': '123',
                 'file': SimpleUploadedFile(entry['name'], b'\x00\xff')}
-        self.assertEqual(self.client.post(url, data).json()['sha'], 'b' * 40)
+        self.assertEqual(self.client.post(url, data).json(), {'sha': 'b' * 40, 'date_added': new_date})
         self.assertEqual(requests.post.call_args.kwargs['json'],
                          {'repository_ids': [789], 'permissions': {'contents': 'write'}})
         self.assertEqual(requests.put.call_args.args[0], 'https://api.github.com/repos/club/Linked/contents/a%20%23.bin')
         body = requests.put.call_args.kwargs['json']
         self.assertEqual(body['content'], 'AP8=')
         self.assertEqual(body['sha'], entry['sha'])
+        requests.get.return_value.json.side_effect = [[dict(entry, type='file', sha='b' * 40)]]
+        self.assertEqual(self.client.post(url, {'action': 'list'}).json()['files'][0]['date_added'], new_date)
         requests.put.return_value.status_code = 409
         data['file'] = SimpleUploadedFile(entry['name'], b'new')
         self.assertEqual(self.client.post(url, data).status_code, 400)

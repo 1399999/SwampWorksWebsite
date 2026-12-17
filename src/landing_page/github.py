@@ -1,6 +1,7 @@
 import base64
 import re
 import time
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote
 
@@ -172,6 +173,27 @@ def cancel_saved_upload(repo_id, name, filename, current, previous):
         raise RepositoryError('Could not verify cancellation. Refresh to check GitHub.') from None
 
 
+def _date_key(repo_id, filename, sha):
+    return f'github:date:{repo_id}:{sha256(filename.encode()).hexdigest()}:{sha}'
+
+
+def _file_date(repo_id, item, url, options):
+    key = _date_key(repo_id, item['name'], item['sha'])
+    date = cache.get(key)
+    if date:
+        return date
+    try:
+        history = requests.get(url.removesuffix('/contents') + '/commits',
+                               params={'path': item['name'], 'per_page': 1}, **options)
+        if history.status_code == 200:
+            date = history.json()[0]['commit']['committer']['date']
+            cache.set(key, date, timeout=86400)
+            return date
+    except (requests.RequestException, IndexError, KeyError, ValueError, TypeError):
+        # A missing timestamp shouldn't prevent access to the file.
+        return None
+
+
 def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None):
     if not repo_id or not valid_name(name):
         raise RepositoryError('This project has no verified GitHub repository.')
@@ -196,7 +218,8 @@ def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None):
                 if commits.status_code == 409 and 'empty' in commits.json().get('message', '').lower():
                     return []
             if result.status_code == 200:
-                return [dict(name=item['name'], size=item['size'], sha=item['sha'])
+                return [dict(name=item['name'], size=item['size'], sha=item['sha'],
+                             date_added=_file_date(repo_id, item, url, options))
                         for item in result.json() if item['type'] == 'file']
         else:
             body = {'message': f'Upload {upload.name} via SwampWorks',
@@ -207,7 +230,12 @@ def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None):
                 return None
             result = requests.put(url + '/' + quote(upload.name, safe=''), json=body, **options)
             if result.status_code in (200, 201):
-                return result.json()['content']['sha']
+                saved = result.json()
+                current = saved['content']['sha']
+                date = saved.get('commit', {}).get('committer', {}).get('date')
+                if date:
+                    cache.set(_date_key(repo_id, upload.name, current), date, timeout=86400)
+                return {'sha': current, 'date_added': date}
             if result.status_code in (409, 422):
                 raise RepositoryError('GitHub rejected this file or its version changed. Refresh before retrying.')
         raise RepositoryError(f'GitHub returned HTTP {result.status_code}. Check repository access and branch rules.')

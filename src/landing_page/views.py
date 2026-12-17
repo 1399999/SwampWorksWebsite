@@ -291,12 +291,11 @@ def project_files(request, project_id=None):
                 return JsonResponse({'error': 'Choose a file first.'}, status=400)
             upload = request.FILES['file']
             previous = request.POST.get('sha', '')
-            sha = github.sync_files(repo_id, files_name, upload, previous, cancel_key=scope if upload_id else None)
-            if not sha:
+            result = github.sync_files(repo_id, files_name, upload, previous, cancel_key=scope if upload_id else None)
+            if not result:
                 return JsonResponse({'cancelled': True})
-            result = {'sha': sha}
             if upload_id:
-                result['receipt'] = signing.dumps([upload.name, sha, previous], salt=scope)
+                result['receipt'] = signing.dumps([upload.name, result['sha'], previous], salt=scope)
             return JsonResponse(result)
         except github.RepositoryError as exc:
             return JsonResponse({'error': str(exc)}, status=400)
