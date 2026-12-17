@@ -234,6 +234,8 @@ def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None, directory
                 for item in entries:
                     if item['type'] not in ('file', 'dir') or not item.get('name'):
                         continue
+                    if item['type'] == 'file' and item['name'] == '.gitkeep' and item['size'] == 0:
+                        continue
                     path = prefix + item['name']
                     entry = dict(name=item['name'], size=item['size'], sha=item['sha'],
                                  date_added=_file_date(repo_id, dict(item, name=path), url, options))

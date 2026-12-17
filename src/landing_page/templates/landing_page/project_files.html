@@ -35,13 +35,13 @@
             <input hidden type="file" id="files" multiple {% if not sync_enabled %}disabled{% endif %}>
             <input hidden type="file" id="folders" webkitdirectory multiple {% if not sync_enabled %}disabled{% endif %}>
         </div>
-        <button type="button" class="btn btn-outline-secondary" disabled>
+        <button type="button" class="btn btn-outline-secondary" data-create="folder" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M2 5h8l2 3h10v12H2zM12 11v6m-3-3h6"/>
             </svg>
             <span class="visually-hidden d-sm-none">Create folder</span><span class="d-none d-sm-inline">Create folder</span>
         </button>
-        <button type="button" class="btn btn-outline-secondary" disabled>
+        <button type="button" class="btn btn-outline-secondary" data-create="file" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M5 2h9l5 5v15H5zM14 2v5h5M12 11v7m-3.5-3.5h7"/>
             </svg>
@@ -49,6 +49,19 @@
         </button>
     </nav>
     </header>
+    <dialog id="create-dialog" class="border-0 rounded-4 shadow p-4" style="width:min(28rem,92vw)" aria-labelledby="create-title">
+        <form id="create-form">
+            <h2 class="h5" id="create-title"></h2>
+            <p id="create-location" class="small text-secondary text-break"></p>
+            <label for="entry-name" class="form-label">Name</label>
+            <input id="entry-name" class="form-control" maxlength="255" autocomplete="off" required autofocus>
+            <p class="small text-danger mt-2" role="alert" id="create-error"></p>
+            <div class="d-flex justify-content-end gap-2">
+                <button id="create-cancel" type="button" class="btn btn-outline-secondary">Cancel</button>
+                <button id="create-submit" class="btn btn-primary">Create</button>
+            </div>
+        </form>
+    </dialog>
     <div role="search" class="d-flex flex-wrap align-items-center gap-3 mb-2">
         <div class="input-group" style="max-width: 30rem">
             <input id="file-search" class="form-control" type="text" placeholder="Search files and folders"
@@ -149,8 +162,9 @@
         return body;
     }
 
-    async function githubRequest(action, id, receipt, folder = '') {
+    async function githubRequest(action, id, receipt, folder = '', file = null) {
         const body = requestBody(action, id);
+        if (file) body.append('file', file);
         if (folder) body.append('directory', folder);
         if (receipt) body.append('receipt', receipt);
         const response = await fetch(location.href, {method: 'POST', body, redirect: 'error'});
@@ -272,9 +286,76 @@
         return link;
     }
 
+    const createButtons = document.querySelectorAll('[data-create]');
+    const dialog = document.getElementById('create-dialog');
+    const entryName = document.getElementById('entry-name');
+    const createError = document.getElementById('create-error');
+    const submitEntry = document.getElementById('create-submit');
+    const cancelEntry = document.getElementById('create-cancel');
+    let creating = false;
+
     function updateButtons() {
-        uploadButton.disabled = !syncEnabled || jobs.length > 0 || !directories.has(directory);
+        uploadButton.disabled = creating || !syncEnabled || jobs.length > 0 || !directories.has(directory);
+        createButtons.forEach(button => button.disabled = uploadButton.disabled);
     }
+
+    createButtons.forEach(button => button.addEventListener('click', () => {
+        dialog.dataset.kind = button.dataset.create;
+        document.getElementById('create-title').textContent = 'Create ' + dialog.dataset.kind;
+        document.getElementById('create-location').textContent = directory ? join(repo, directory) : repo;
+        entryName.value = '';
+        entryName.placeholder = dialog.dataset.kind === 'file' ? 'Example.txt' : 'New folder';
+        createError.textContent = '';
+        dialog.showModal();
+    }));
+    cancelEntry.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => { if (creating) event.preventDefault(); });
+    document.getElementById('create-form').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (creating || uploadButton.disabled) return;
+        const name = entryName.value.trim();
+        const folder = dialog.dataset.kind === 'folder';
+        const base = directory;
+        const path = join(base, name);
+        const entries = directories.get(base);
+        if (!name || /[\\/\x00-\x1f]/.test(name) ||
+            ['.', '..', '.git', '.github', '.gitkeep'].includes(name.toLowerCase())) {
+            createError.textContent = 'Enter a non-reserved name without slashes.';
+            return;
+        }
+        if (entries.has(name)) {
+            createError.textContent = 'This name is already in use. Choose another name.';
+            return;
+        }
+        creating = entryName.disabled = submitEntry.disabled = cancelEntry.disabled = true;
+        updateButtons();
+        createError.textContent = '';
+        submitEntry.textContent = 'Saving…';
+        try {
+            // GitHub tracks files only. Never send a replacement SHA for a new entry.
+            const file = new File([], folder ? '.gitkeep' : name);
+            const result = await githubRequest('upload', null, null, folder ? path : base, file);
+            if (!result.sha) throw new Error('GitHub did not confirm creation.');
+            entries.set(name, {name, directory:folder, size:folder ? null : 0,
+                sha:folder ? null : result.sha, date_added:result.date_added, fresh:true});
+            if (folder) directories.delete(path);
+            dialog.close();
+            if (directory === base) {
+                searchGeneration++;
+                clearTimeout(searchTimer);
+                searching = false;
+                search.value = '';
+                render(true);
+                syncStatus.textContent = 'Created ' + path + ' on GitHub.';
+            }
+        } catch (error) {
+            createError.textContent = error.message;
+        } finally {
+            creating = entryName.disabled = submitEntry.disabled = cancelEntry.disabled = false;
+            submitEntry.textContent = 'Create';
+            updateButtons();
+        }
+    });
 
     const search = document.getElementById('file-search');
     const recursive = document.getElementById('search-subdirectories');
@@ -367,6 +448,7 @@
     });
 
     async function openDirectory() {
+        if (dialog.open && !creating) dialog.close();
         searchGeneration++;
         clearTimeout(searchTimer);
         searching = false;
