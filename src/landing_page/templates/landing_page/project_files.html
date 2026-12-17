@@ -49,6 +49,19 @@
         </button>
     </nav>
     </header>
+    <div role="search" class="d-flex flex-wrap align-items-center gap-3 mb-2">
+        <div class="input-group" style="max-width: 30rem">
+            <input id="file-search" class="form-control" type="text" placeholder="Search files and folders"
+                   aria-label="Search files and folders" autocomplete="off" disabled>
+            <button id="clear-search" type="button" class="btn btn-outline-secondary" title="Clear search"
+                    aria-label="Clear search" disabled>&times;</button>
+        </div>
+        <label class="form-check mb-0">
+            <input class="form-check-input" id="search-subdirectories" type="checkbox" disabled>
+            Search subdirectories
+        </label>
+    </div>
+    <div id="search-summary" class="small text-secondary" role="status"></div>
     {% csrf_token %}
     <p id="sync-status" role="status" class="small text-secondary">
         {% if sync_enabled %}Loading GitHub files.{% else %}Uploads disabled. GitHub is unavailable.{% endif %}
@@ -71,7 +84,23 @@
             <tbody id="pending-files"></tbody>
         </table>
     </div>
+    <template id="file-icon">
+        <svg class="entry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/>
+        </svg>
+    </template>
+    <template id="folder-icon">
+        <svg class="entry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linejoin="round" aria-hidden="true">
+            <path fill="currentColor" fill-opacity=".13" d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>
+            <path d="M2 10h20"/>
+        </svg>
+    </template>
     <style>
+        .entry-icon { width:1.15rem; height:1.15rem; margin-right:.5rem; vertical-align:-.2em; color:#64748b; }
+        .folder-row > td { background-color:#f1faf3; }
+        .folder-row .entry-icon { color:#277348; }
         html { scrollbar-gutter: stable; }
         #sync-status.uploading { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         #files-back.closes-tab { border-color: #e4c764; }
@@ -199,7 +228,6 @@
         values.forEach(value => {
             row.insertCell().textContent = value;
         });
-        updateSelection();
         return row;
     }
 
@@ -248,7 +276,102 @@
         uploadButton.disabled = !syncEnabled || jobs.length > 0 || !directories.has(directory);
     }
 
+    const search = document.getElementById('file-search');
+    const recursive = document.getElementById('search-subdirectories');
+    const clearSearch = document.getElementById('clear-search');
+    const summary = document.getElementById('search-summary');
+    let searchGeneration = 0;
+    let searchTimer;
+    let searching = false;
+    let searchError = '';
+
+    function decorateEntry(row, label, folder) {
+        if (folder) row.classList.add('folder-row');
+        const icon = document.getElementById(folder ? 'folder-icon' : 'file-icon');
+        label.prepend(icon.content.cloneNode(true));
+    }
+
+    function renderFiles(highlight = false) {
+        const entries = directories.get(directory);
+        search.disabled = recursive.disabled = !entries?.size;
+        clearSearch.disabled = !search.value;
+        const query = search.value.trim().toLocaleLowerCase();
+        const checked = new Set([...versions.values()].filter(v => v.row.cells[0].firstChild.checked).map(v => v.name));
+        list.replaceChildren();
+        selections.length = 0;
+        versions.clear();
+        const folders = [directory];
+        for (const folder of folders) {
+            for (const file of directories.get(folder)?.values() || []) {
+                const path = join(folder, file.name);
+                if (query && recursive.checked && file.directory) folders.push(path);
+                if (!file.name.toLocaleLowerCase().includes(query)) continue;
+                const name = directory ? path.slice(directory.length + 1) : path;
+                const row = showFile({...file, name}, file.sha);
+                row.cells[0].firstChild.checked = checked.has(name);
+                if (file.directory) {
+                    row.cells[1].replaceChildren(folderLink(path, name));
+                } else if (folder !== directory) {
+                    row.cells[1].replaceChildren(folderLink(folder, parentOf(name)), ' / ', file.name);
+                }
+                decorateEntry(row, row.cells[1], file.directory);
+                if (highlight && file.fresh) row.classList.add('uploaded');
+                file.fresh = false;
+            }
+        }
+        updateSelection();
+        if (direction) orderFiles();
+        summary.textContent = !query ? '' : searching ? 'Searching subdirectories…' : searchError ||
+            (versions.size ? versions.size + (versions.size === 1 ? ' match' : ' matches') : 'No matches');
+    }
+
+    function filterFiles() {
+        const generation = ++searchGeneration;
+        clearTimeout(searchTimer);
+        searchError = '';
+        searching = recursive.checked && !!search.value.trim();
+        renderFiles();
+        if (!searching) return;
+        // Fetch each uncached folder once, then reuse its listing as the query changes.
+        searchTimer = setTimeout(async () => {
+            const folders = [directory];
+            for (const folder of folders) {
+                if (!directories.has(folder)) {
+                    try {
+                        const {files} = await githubRequest('list', null, null, folder);
+                        if (generation !== searchGeneration) return;
+                        directories.set(folder, new Map(files.map(file => [file.name, file])));
+                    } catch {
+                        if (generation !== searchGeneration) return;
+                        searchError = 'Results are incomplete. Some folders could not be searched.';
+                    }
+                }
+                for (const file of directories.get(folder)?.values() || []) {
+                    if (file.directory) folders.push(join(folder, file.name));
+                }
+            }
+            searching = false;
+            renderFiles();
+        }, 250);
+    }
+
+    search.addEventListener('input', filterFiles);
+    recursive.addEventListener('change', filterFiles);
+    clearSearch.addEventListener('click', () => {
+        search.value = '';
+        filterFiles();
+        search.focus();
+    });
+    search.addEventListener('keydown', event => {
+        if (event.key === 'Escape') clearSearch.click();
+    });
+
     async function openDirectory() {
+        searchGeneration++;
+        clearTimeout(searchTimer);
+        searching = false;
+        search.value = '';
+        recursive.checked = false;
         updateBackButton();
         const serial = ++navigation;
         versions.clear();
@@ -298,11 +421,8 @@
     }
 
     function render(highlight = false) {
-        const checked = new Set([...versions.values()].filter(v => v.row.cells[0].firstChild.checked).map(v => v.name));
-        list.replaceChildren();
+        renderFiles(highlight);
         pending.replaceChildren();
-        selections.length = 0;
-        versions.clear();
         progressRows = [];
         const groups = new Map();
         for (const job of jobs) {
@@ -311,15 +431,6 @@
             if (!groups.has(name)) groups.set(name, []);
             groups.get(name).push(job);
         }
-        for (const file of directories.get(directory)?.values() || []) {
-            const row = showFile(file, file.sha);
-            row.cells[0].firstChild.checked = checked.has(file.name);
-            if (file.directory) row.cells[1].replaceChildren(folderLink(join(directory, file.name), file.name));
-            if (highlight && file.fresh) row.classList.add('uploaded');
-            file.fresh = false;
-        }
-        updateSelection();
-        if (direction) orderFiles();
         for (const [name, group] of groups) {
             if (!group.some(j => !j.finished || (j.cancelled && j.receipt && !j.undoFailed))) continue;
             const path = join(directory, name);
@@ -329,7 +440,9 @@
             cell.colSpan = 6;
             cell.innerHTML = '<div class="upload-line"><span></span><progress max="100" value="0"></progress>' +
                 '<output></output><button type="button" class="btn btn-sm btn-outline-danger">Cancel</button></div>';
-            cell.querySelector('span').append(folder ? folderLink(path, name + '/') : name);
+            const label = cell.querySelector('span');
+            label.append(folder ? folderLink(path, name + '/') : name);
+            decorateEntry(row, label, folder);
             const bar = cell.querySelector('progress');
             const button = cell.querySelector('button');
             bar.setAttribute('aria-label', 'Uploading ' + name);
