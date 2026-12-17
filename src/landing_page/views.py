@@ -7,7 +7,7 @@ from django.conf import settings
 from django.core import signing
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -197,6 +197,7 @@ def projects(request):
             with change(request.user, 'projects', form.instance, 'project submission', admin_only=False):
                 project = form.save(commit=False)
                 project.files_name = request.session.pop('files_' + draft, '')
+                project.github_repo_id = request.session.pop('repo_files_' + draft, None)
                 project.is_approved = False
                 project.save()
                 _save_new_images(project, form.cleaned_data['new_images'])
@@ -247,19 +248,33 @@ def project_detail(request, project_id):
 def project_files(request, project_id=None):
     if not request.user.is_authenticated:
         return redirect('landing_page:projects')
-    project = None
     if project_id is not None:
         project = get_object_or_404(Project, pk=project_id)
         if not _can_manage(request, project):
             return redirect('landing_page:projects')
-        key = f'project_files_{project.pk}'
         files_name = project.files_name.strip()
+        repo_id = project.github_repo_id
+        if not repo_id or not files_name:
+            raise Http404
     else:
         if not request.GET.get('draft'):
-            token = signing.Signer(salt='project-files').sign(uuid4().hex)
-            return redirect(request.path + '?draft=' + token)
+            return redirect('landing_page:projects')
         key = 'files_' + _files_draft(request)
         files_name = request.session.get(key, '')
+        repo_id = request.session.get('repo_' + key)
+
+    if request.method == 'POST' and request.POST.get('action') in ('list', 'upload'):
+        if not github.enabled() or not repo_id or not files_name:
+            return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
+        try:
+            if request.POST['action'] == 'list':
+                return JsonResponse({'files': github.sync_files(repo_id, files_name)})
+            if 'file' not in request.FILES:
+                return JsonResponse({'error': 'Choose a file first.'}, status=400)
+            sha = github.sync_files(repo_id, files_name, request.FILES['file'], request.POST.get('sha', ''))
+            return JsonResponse({'sha': sha})
+        except github.RepositoryError as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
 
     if not files_name:
         name = request.POST.get('files_name', '').strip()
@@ -268,23 +283,18 @@ def project_files(request, project_id=None):
         if use_github:
             valid = valid and github.valid_name(name)
         confirmation = None
-        if request.method == 'GET' and project:
-            name = ''.join(project.title.split())
-        elif valid and 'revise' not in request.POST:
+        if valid and 'revise' not in request.POST:
             confirmation = signing.Signer(salt=key).signature(f'{use_github}:{settings.GITHUB_ORG}:{name}')
             if request.POST.get('confirm') == confirmation:
                 if use_github:
                     try:
-                        github.create_repository(name, key, request.user.pk)
+                        repo_id = github.create_repository(name, key, request.user.pk)
                     except github.RepositoryError as exc:
                         return render(request, 'landing_page/project_files_name.html', {
                             'name': name, 'github_error': str(exc), 'use_github': True,
                         })
-                if project:
-                    # A second open tab must not overwrite the first confirmed name.
-                    Project.objects.filter(pk=project.pk, files_name=project.files_name).update(files_name=name)
-                else:
-                    request.session[key] = name
+                request.session[key] = name
+                request.session['repo_' + key] = repo_id
                 return redirect(request.get_full_path())
         return render(request, 'landing_page/project_files_name.html', {
             'name': name, 'confirmation': confirmation,
@@ -294,6 +304,7 @@ def project_files(request, project_id=None):
     return render(request, 'landing_page/project_files.html', {
         'project_id': project_id,
         'files_name': files_name,
+        'sync_enabled': bool(repo_id and github.enabled()),
     })
 
 

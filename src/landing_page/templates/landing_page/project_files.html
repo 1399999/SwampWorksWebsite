@@ -21,17 +21,13 @@
     <h1 class="h5 mb-0 text-truncate me-auto" title="{{ files_name }}">{{ files_name }}</h1>
     <nav class="d-flex flex-shrink-0 justify-content-end gap-2" aria-label="File actions">
         <div class="dropdown">
-            <button type="button" class="btn btn-primary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+            <button type="button" class="btn btn-primary" data-picker="files" disabled>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                     <path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/>
                 </svg>
                 <span class="visually-hidden d-sm-none">Upload</span><span class="d-none d-sm-inline">Upload</span>
             </button>
-            <div class="dropdown-menu">
-                <button type="button" class="dropdown-item" data-picker="files">Upload files</button>
-                <button type="button" class="dropdown-item" disabled>Upload folder</button>
-            </div>
-            <input hidden type="file" id="files" multiple>
+            <input hidden type="file" id="files" multiple {% if not sync_enabled %}disabled{% endif %}>
         </div>
         <button type="button" class="btn btn-outline-secondary" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -47,6 +43,10 @@
         </button>
     </nav>
     </header>
+    {% csrf_token %}
+    <p id="sync-status" role="status" class="small text-secondary">
+        {% if sync_enabled %}Loading GitHub files…{% else %}Uploads disabled. GitHub is unavailable.{% endif %}
+    </p>
     <div class="table-responsive border rounded">
         <table class="table table-bordered align-middle mb-0" aria-label="Project files">
             <thead class="table-light text-nowrap">
@@ -87,29 +87,87 @@
         updateSelection();
     });
     document.querySelector('[data-picker="files"]').addEventListener('click', () => picker.click());
-    picker.addEventListener('change', () => {
-        for (const file of picker.files) {
+    const syncEnabled = {{ sync_enabled|yesno:"true,false" }};
+    const syncStatus = document.getElementById('sync-status');
+    const uploadButton = document.querySelector('[data-picker="files"]');
+    const versions = new Map();
+
+    async function githubRequest(action, file, sha) {
+        const body = new FormData();
+        body.append('action', action);
+        body.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
+        if (file) body.append('file', file);
+        if (sha) body.append('sha', sha);
+        const response = await fetch(location.href, {method: 'POST', body, redirect: 'error'});
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+            throw new Error('Refresh the page and check your sign-in.');
+        }
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'GitHub sync failed.');
+        return result;
+    }
+
+    function showFile(file, sha) {
+        let row = versions.get(file.name)?.row;
+        if (!row) {
             const box = document.createElement('input');
             box.type = 'checkbox';
             box.className = 'form-check-input';
             box.setAttribute('aria-label', 'Select ' + file.name);
             box.addEventListener('change', updateSelection);
             selections.push(box);
-            const row = list.insertRow();
+            row = list.insertRow();
             row.insertCell().append(box);
-            const values = [
+        }
+        versions.set(file.name, {row, sha});
+        while (row.cells.length > 1) row.deleteCell(1);
+        const values = [
                 file.name,
                 file.type || file.name.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || 'Unknown',
-                dateFormat.format(file.lastModified),
+                file.lastModified == null ? '—' : dateFormat.format(file.lastModified),
                 file.size.toLocaleString() + (file.size === 1 ? ' byte' : ' bytes'),
                 '',
             ];
-            values.forEach(value => {
-                row.insertCell().textContent = value;
-            });
-        }
-        picker.value = '';
+        values.forEach(value => {
+            row.insertCell().textContent = value;
+        });
         updateSelection();
+    }
+
+    if (syncEnabled) {
+        uploadButton.disabled = true;
+        githubRequest('list').then(({files}) => {
+            files.forEach(file => showFile(file, file.sha));
+            syncStatus.textContent = 'Uploads commit directly to GitHub · 10 MiB per file';
+            uploadButton.disabled = false;
+        }).catch(error => {
+            syncStatus.textContent = 'Could not load files. ' + error.message + ' You can still try uploading new files.';
+            // A PUT without a file SHA cannot overwrite an existing GitHub file.
+            uploadButton.disabled = false;
+        });
+    }
+
+    picker.addEventListener('change', async () => {
+        const files = Array.from(picker.files);
+        picker.value = '';
+        uploadButton.disabled = true;
+        const errors = [];
+        let saved = 0;
+        for (const file of files) {
+            const previous = versions.get(file.name);
+            if (previous && !confirm('Replace ' + file.name + ' on GitHub?')) continue;
+            try {
+                if (file.size > 10 * 1024 * 1024) throw new Error('Exceeds 10 MiB.');
+                syncStatus.textContent = 'Uploading ' + file.name + '…';
+                const result = await githubRequest('upload', file, previous?.sha);
+                showFile(file, result.sha);
+                saved++;
+            } catch (error) {
+                errors.push(file.name + ' — ' + error.message);
+            }
+        }
+        uploadButton.disabled = false;
+        if (syncEnabled) syncStatus.textContent = [saved + ' file(s) synced to GitHub.', ...errors].join(' ');
     });
 
     // Preserve unsaved edits when the original form is still open.

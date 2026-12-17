@@ -1,6 +1,8 @@
+import base64
 import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 from django.conf import settings
@@ -48,7 +50,7 @@ def _repository_path(installation, bearer, owner):
     raise RepositoryError('Use a personal or organization GitHub App installation.')
 
 
-def create_repository(name, key, user_id):
+def _app_token():
     try:
         import jwt
     except ImportError:
@@ -68,6 +70,13 @@ def create_repository(name, key, user_id):
     except (OSError, ValueError, TypeError, jwt.PyJWTError, NotImplementedError):
         raise RepositoryError(error) from None
 
+    return bearer
+
+
+def create_repository(name, key, user_id):
+    bearer = _app_token()
+    installation = settings.GITHUB_INSTALLATION_ID
+    org = settings.GITHUB_ORG
     if not cache.add(f'github:user:{user_id}', True, timeout=10):
         raise RepositoryError('Please wait 10 seconds before trying again.')
     lock = f'github:create:{key}'
@@ -78,8 +87,8 @@ def create_repository(name, key, user_id):
         auth = _post(f'/app/installations/{installation}/access_tokens', bearer,
                      {'permissions': {'repository_creation': 'write'}})
         if auth.status_code != 201:
-            raise RepositoryError(error)
-        result = _post(path, auth.json()['token'], {'name': name, 'private': True})
+            raise RepositoryError('Check GitHub App repository creation permissions.')
+        result = _post(path, auth.json()['token'], {'name': name, 'private': True, 'auto_init': True})
         if result.status_code == 422:
             raise RepositoryError('GitHub rejected this name. It may already be taken.')
         if result.status_code == 429 or (result.status_code == 403 and (
@@ -89,9 +98,90 @@ def create_repository(name, key, user_id):
             raise RepositoryError('GitHub denied creation (403). Check Repository creation write access and private repository policies.')
         if result.status_code != 201:
             raise RepositoryError(f'GitHub repository creation failed (HTTP {result.status_code}). Check the installation and account settings.')
+        return int(result.json()['id'])
     except (requests.RequestException, KeyError, ValueError, TypeError):
         cache.delete(lock)
         raise RepositoryError('Could not verify creation. Check GitHub before retrying.') from None
     except RepositoryError:
         cache.delete(lock)
         raise
+
+
+def _token_error(response, bearer, name, access):
+    prefix = f'GitHub rejected {access} access to {name} (HTTP {response.status_code}).'
+    if response.status_code == 422:
+        # Check the actual installation grant without requesting a broader token.
+        try:
+            installation = requests.get(
+                f'https://api.github.com/app/installations/{settings.GITHUB_INSTALLATION_ID}',
+                headers={'Authorization': 'Bearer ' + bearer}, timeout=(4, 12), allow_redirects=False)
+            if installation.status_code == 200:
+                info = installation.json()
+                granted = info.get('permissions', {}).get('contents', 'none')
+                if granted in ('none', 'read') and granted != access:
+                    return (f'{prefix} Installed Contents permission: {granted}. Set Contents to '
+                            'Read and write in the GitHub App and approve the change on the installation.')
+                if info.get('repository_selection') == 'selected':
+                    return f'{prefix} Check that {name} is included in the installation’s selected repositories.'
+        except (requests.RequestException, ValueError, AttributeError, TypeError):
+            pass
+    try:
+        data = response.json()
+        details = [data.get('message')]
+        for error in data.get('errors') or []:
+            details.append(error.get('message') if isinstance(error, dict) else error)
+        reason = ' '.join(item for item in details if isinstance(item, str))
+        if reason:
+            return f'{prefix} {reason[:350]}'
+    except (ValueError, AttributeError, TypeError):
+        pass
+    return f'{prefix} Check repository access and Contents permissions in the GitHub App installation.'
+
+
+def sync_files(repo_id, name, upload=None, sha=''):
+    if not repo_id or not valid_name(name):
+        raise RepositoryError('This project has no verified GitHub repository.')
+    if upload is not None:
+        if upload.size > 10 * 1024 * 1024:
+            raise RepositoryError('Select a file of 10 MiB or less.')
+        if (upload.name.lower() in {'.git', '.github', '.', '..'} or
+                re.search(r'[\\/\x00-\x1f]', upload.name)):
+            raise RepositoryError('Invalid file name.')
+        if sha and not re.fullmatch('[0-9a-f]{40}', sha):
+            raise RepositoryError('Invalid file version. Refresh the page.')
+    try:
+        bearer = _app_token()
+        access = 'write' if upload is not None else 'read'
+        auth = _post(f'/app/installations/{settings.GITHUB_INSTALLATION_ID}/access_tokens',
+                     bearer, {'repository_ids': [repo_id], 'permissions': {'contents': access}})
+        if auth.status_code != 201:
+            raise RepositoryError(_token_error(auth, bearer, name, access))
+        url = f'https://api.github.com/repos/{settings.GITHUB_ORG}/{name}/contents'
+        options = dict(headers={'Authorization': 'Bearer ' + auth.json()['token'],
+                                'Accept': 'application/vnd.github+json'},
+                       timeout=(5, 45), allow_redirects=False)
+        if upload is None:
+            result = requests.get(url, **options)
+            if result.status_code == 404:
+                # A newly created repository may have no default branch yet.
+                if 'empty' in result.json().get('message', '').lower():
+                    return []
+                commits = requests.get(url.removesuffix('/contents') + '/commits?per_page=1', **options)
+                if commits.status_code == 409 and 'empty' in commits.json().get('message', '').lower():
+                    return []
+            if result.status_code == 200:
+                return [dict(name=item['name'], size=item['size'], sha=item['sha'])
+                        for item in result.json() if item['type'] == 'file']
+        else:
+            body = {'message': f'Upload {upload.name} via SwampWorks',
+                    'content': base64.b64encode(upload.read()).decode('ascii')}
+            if sha:
+                body['sha'] = sha
+            result = requests.put(url + '/' + quote(upload.name, safe=''), json=body, **options)
+            if result.status_code in (200, 201):
+                return result.json()['content']['sha']
+            if result.status_code in (409, 422):
+                raise RepositoryError('GitHub rejected this file or its version changed. Refresh before retrying.')
+        raise RepositoryError(f'GitHub returned HTTP {result.status_code}. Check repository access and branch rules.')
+    except (requests.RequestException, KeyError, ValueError, TypeError):
+        raise RepositoryError('Could not verify the GitHub response. Refresh before retrying.') from None
