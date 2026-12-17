@@ -138,7 +138,41 @@ def _token_error(response, bearer, name, access):
     return f'{prefix} Check repository access and Contents permissions in the GitHub App installation.'
 
 
-def sync_files(repo_id, name, upload=None, sha=''):
+def _contents_options(repo_id, name, access):
+    bearer = _app_token()
+    auth = _post(f'/app/installations/{settings.GITHUB_INSTALLATION_ID}/access_tokens',
+                 bearer, {'repository_ids': [repo_id], 'permissions': {'contents': access}})
+    if auth.status_code != 201:
+        raise RepositoryError(_token_error(auth, bearer, name, access))
+    return dict(headers={'Authorization': 'Bearer ' + auth.json()['token'],
+                         'Accept': 'application/vnd.github+json'},
+                timeout=(5, 45), allow_redirects=False)
+
+
+def cancel_saved_upload(repo_id, name, filename, current, previous):
+    """Undo only the version confirmed by GitHub for this upload."""
+    if current == previous:
+        return
+    try:
+        options = _contents_options(repo_id, name, 'write')
+        base = f'https://api.github.com/repos/{settings.GITHUB_ORG}/{name}'
+        url = base + '/contents/' + quote(filename, safe='')
+        body = {'message': f'Cancel upload of {filename}', 'sha': current}
+        if previous:
+            blob = requests.get(base + '/git/blobs/' + previous, **options)
+            if blob.status_code != 200:
+                raise RepositoryError('Could not retrieve the previous file. Refresh to check GitHub.')
+            body['content'] = blob.json()['content']
+            result = requests.put(url, json=body, **options)
+        else:
+            result = requests.delete(url, json=body, **options)
+        if result.status_code != 200:
+            raise RepositoryError('Could not undo the upload. The file may have changed. Refresh to check GitHub.')
+    except (requests.RequestException, KeyError, ValueError, TypeError):
+        raise RepositoryError('Could not verify cancellation. Refresh to check GitHub.') from None
+
+
+def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None):
     if not repo_id or not valid_name(name):
         raise RepositoryError('This project has no verified GitHub repository.')
     if upload is not None:
@@ -150,16 +184,8 @@ def sync_files(repo_id, name, upload=None, sha=''):
         if sha and not re.fullmatch('[0-9a-f]{40}', sha):
             raise RepositoryError('Invalid file version. Refresh the page.')
     try:
-        bearer = _app_token()
-        access = 'write' if upload is not None else 'read'
-        auth = _post(f'/app/installations/{settings.GITHUB_INSTALLATION_ID}/access_tokens',
-                     bearer, {'repository_ids': [repo_id], 'permissions': {'contents': access}})
-        if auth.status_code != 201:
-            raise RepositoryError(_token_error(auth, bearer, name, access))
+        options = _contents_options(repo_id, name, 'write' if upload is not None else 'read')
         url = f'https://api.github.com/repos/{settings.GITHUB_ORG}/{name}/contents'
-        options = dict(headers={'Authorization': 'Bearer ' + auth.json()['token'],
-                                'Accept': 'application/vnd.github+json'},
-                       timeout=(5, 45), allow_redirects=False)
         if upload is None:
             result = requests.get(url, **options)
             if result.status_code == 404:
@@ -177,6 +203,8 @@ def sync_files(repo_id, name, upload=None, sha=''):
                     'content': base64.b64encode(upload.read()).decode('ascii')}
             if sha:
                 body['sha'] = sha
+            if cancel_key and cache.get(cancel_key):
+                return None
             result = requests.put(url + '/' + quote(upload.name, safe=''), json=body, **options)
             if result.status_code in (200, 201):
                 return result.json()['content']['sha']

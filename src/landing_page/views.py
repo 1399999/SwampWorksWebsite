@@ -5,6 +5,7 @@ from functools import wraps
 
 from django.conf import settings
 from django.core import signing
+from django.core.cache import cache
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
 from django.http import Http404, JsonResponse
@@ -263,16 +264,40 @@ def project_files(request, project_id=None):
         files_name = request.session.get(key, '')
         repo_id = request.session.get('repo_' + key)
 
-    if request.method == 'POST' and request.POST.get('action') in ('list', 'upload'):
+    action = request.POST.get('action')
+    if request.method == 'POST' and action in ('list', 'upload', 'cancel'):
         if not github.enabled() or not repo_id or not files_name:
             return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
         try:
-            if request.POST['action'] == 'list':
+            if action == 'list':
                 return JsonResponse({'files': github.sync_files(repo_id, files_name)})
+            upload_id = request.POST.get('upload_id', '')
+            if (upload_id or action == 'cancel') and not (
+                    len(upload_id) == 32 and all(c in '0123456789abcdef' for c in upload_id)):
+                return JsonResponse({'error': 'Invalid upload ID.'}, status=400)
+            scope = f'upload:{request.user.pk}:{repo_id}:{upload_id}'
+            if action == 'cancel':
+                receipt = request.POST.get('receipt')
+                if receipt:
+                    try:
+                        filename, current, previous = signing.loads(receipt, salt=scope, max_age=300)
+                    except signing.BadSignature:
+                        return JsonResponse({'error': 'Invalid or expired upload receipt.'}, status=400)
+                    github.cancel_saved_upload(repo_id, files_name, filename, current, previous)
+                else:
+                    cache.set(scope, True, timeout=600)
+                return JsonResponse({'cancelled': True})
             if 'file' not in request.FILES:
                 return JsonResponse({'error': 'Choose a file first.'}, status=400)
-            sha = github.sync_files(repo_id, files_name, request.FILES['file'], request.POST.get('sha', ''))
-            return JsonResponse({'sha': sha})
+            upload = request.FILES['file']
+            previous = request.POST.get('sha', '')
+            sha = github.sync_files(repo_id, files_name, upload, previous, cancel_key=scope if upload_id else None)
+            if not sha:
+                return JsonResponse({'cancelled': True})
+            result = {'sha': sha}
+            if upload_id:
+                result['receipt'] = signing.dumps([upload.name, sha, previous], salt=scope)
+            return JsonResponse(result)
         except github.RepositoryError as exc:
             return JsonResponse({'error': str(exc)}, status=400)
 

@@ -62,9 +62,16 @@
                 </tr>
             </thead>
             <tbody id="file-list"></tbody>
+            <tbody id="pending-files"></tbody>
         </table>
     </div>
     <style>
+        .upload-line { display:grid; grid-template-columns:minmax(7rem,1fr) minmax(8rem,2fr) auto auto; gap:1rem; align-items:center; }
+        .upload-line span { overflow-wrap:anywhere; }
+        .upload-line output { font-variant-numeric:tabular-nums; white-space:nowrap; }
+        .upload-line progress { width:100%; accent-color:#16834a; }
+        #file-list .uploaded > td { animation:upload-success 1.2s ease-out; }
+        @keyframes upload-success { 0%, 15% { background-color:#9de7b6; } }
         #file-list td:nth-child(2), #file-list td:nth-child(3) { min-width: 10rem; overflow-wrap: anywhere; }
     </style>
 </main>
@@ -92,12 +99,17 @@
     const uploadButton = document.querySelector('[data-picker="files"]');
     const versions = new Map();
 
-    async function githubRequest(action, file, sha) {
+    function requestBody(action, id) {
         const body = new FormData();
         body.append('action', action);
         body.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
-        if (file) body.append('file', file);
-        if (sha) body.append('sha', sha);
+        if (id) body.append('upload_id', id);
+        return body;
+    }
+
+    async function githubRequest(action, id, receipt) {
+        const body = requestBody(action, id);
+        if (receipt) body.append('receipt', receipt);
         const response = await fetch(location.href, {method: 'POST', body, redirect: 'error'});
         if (!response.headers.get('content-type')?.includes('application/json')) {
             throw new Error('Refresh the page and check your sign-in.');
@@ -132,6 +144,7 @@
             row.insertCell().textContent = value;
         });
         updateSelection();
+        return row;
     }
 
     if (syncEnabled) {
@@ -147,27 +160,100 @@
         });
     }
 
+    function queueFile(file) {
+        const row = document.getElementById('pending-files').insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 6;
+        cell.innerHTML = '<div class="upload-line"><span></span><progress max="100" value="0"></progress>' +
+            '<output></output><button type="button" class="btn btn-sm btn-outline-danger">Cancel</button></div>';
+        cell.querySelector('span').textContent = file.name;
+        const bar = cell.querySelector('progress');
+        const count = cell.querySelector('output');
+        const button = cell.querySelector('button');
+        bar.setAttribute('aria-label', 'Uploading ' + file.name);
+        button.setAttribute('aria-label', 'Cancel upload of ' + file.name);
+        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+        const job = {file, row, id, cancelled: false, active: false};
+        job.progress = (fraction, saving = false) => {
+            if (job.cancelled) return;
+            bar.value = Math.floor(100 * fraction);
+            count.textContent = bar.value + '% · ' + Math.floor(file.size * fraction).toLocaleString() +
+                ' / ' + file.size.toLocaleString() + ' bytes' + (saving ? ' · Saving to GitHub' : '');
+        };
+        job.progress(0);
+        button.onclick = () => {
+            job.cancelled = true;
+            if (!job.active) return row.remove();
+            button.disabled = true;
+            count.textContent = 'Cancelling…';
+            // Keep the response open to undo any commit already in flight.
+            githubRequest('cancel', id).catch(() => { count.textContent = 'Waiting to undo upload…'; });
+        };
+        return job;
+    }
+
+    function uploadFile(job, sha) {
+        const body = requestBody('upload', job.id);
+        if (sha) body.append('sha', sha);
+        body.append('file', job.file);
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', location.href);
+            xhr.responseType = 'json';
+            xhr.upload.onprogress = event => {
+                if (event.lengthComputable && event.total) job.progress(event.loaded / event.total);
+            };
+            xhr.upload.onload = () => job.progress(1, true);
+            xhr.onload = () => {
+                const data = xhr.response;
+                if (xhr.status === 200 && (data?.sha || data?.cancelled)) resolve(data);
+                else reject(new Error(data?.error || 'Could not verify upload. Refresh to check GitHub.'));
+            };
+            xhr.onerror = () => reject(new Error('Connection lost. Refresh to check GitHub.'));
+            xhr.send(body);
+        });
+    }
+
     picker.addEventListener('change', async () => {
-        const files = Array.from(picker.files);
+        const jobs = Array.from(picker.files, queueFile);
         picker.value = '';
         uploadButton.disabled = true;
         const errors = [];
-        let saved = 0;
-        for (const file of files) {
+        let saved = 0, cancelled = 0;
+        for (const job of jobs) {
+            if (job.cancelled) { cancelled++; continue; }
+            const {file, row} = job;
+            if (document.documentElement.scrollHeight > window.innerHeight) {
+                row.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+            }
             const previous = versions.get(file.name);
-            if (previous && !confirm('Replace ' + file.name + ' on GitHub?')) continue;
             try {
+                if (previous && !confirm('Replace ' + file.name + ' on GitHub?')) { cancelled++; continue; }
                 if (file.size > 10 * 1024 * 1024) throw new Error('Exceeds 10 MiB.');
                 syncStatus.textContent = 'Uploading ' + file.name + '…';
-                const result = await githubRequest('upload', file, previous?.sha);
-                showFile(file, result.sha);
+                job.active = true;
+                const result = await uploadFile(job, previous?.sha);
+                if (job.cancelled || result.cancelled) {
+                    if (result.sha) {
+                        if (!result.receipt) throw new Error('Cancellation unconfirmed. Refresh to check GitHub.');
+                        await githubRequest('cancel', job.id, result.receipt);
+                    }
+                    cancelled++;
+                    continue;
+                }
+                const completed = showFile(file, result.sha);
+                completed.classList.add('uploaded');
+                completed.addEventListener('animationend', () => completed.classList.remove('uploaded'), {once:true});
                 saved++;
             } catch (error) {
-                errors.push(file.name + ' — ' + error.message);
+                errors.push(file.name + ' - ' + error.message);
+            } finally {
+                row.remove();
             }
         }
         uploadButton.disabled = false;
-        if (syncEnabled) syncStatus.textContent = [saved + ' file(s) synced to GitHub.', ...errors].join(' ');
+        syncStatus.textContent = [saved + ' file(s) synced to GitHub.',
+            cancelled ? cancelled + ' cancelled.' : '', ...errors].join(' ');
     });
 
     // Preserve unsaved edits when the original form is still open.

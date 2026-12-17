@@ -12,6 +12,47 @@ from .models import ClubMeeting, DocumentChange, Project
 
 @override_settings(GITHUB_ORG='', GITHUB_APP_ID='', GITHUB_INSTALLATION_ID='', GITHUB_PRIVATE_KEY_PATH='')
 class ProjectFilesTests(TestCase):
+    @override_settings(GITHUB_ORG='club')
+    @patch('landing_page.github._contents_options', return_value={})
+    @patch('landing_page.github.requests')
+    def test_cancel_saved_upload(self, requests, options):
+        from .github import cancel_saved_upload, RepositoryError
+
+        requests.RequestException = OSError
+        requests.delete.return_value.status_code = 200
+        cancel_saved_upload(123, 'Boat', 'a b.txt', 'new', '')
+        self.assertTrue(requests.delete.call_args.args[0].endswith('/contents/a%20b.txt'))
+        self.assertEqual(requests.delete.call_args.kwargs['json']['sha'], 'new')
+        requests.get.return_value.status_code = 200
+        requests.get.return_value.json.return_value = {'content': 'YWJj'}
+        requests.put.return_value.status_code = 200
+        cancel_saved_upload(123, 'Boat', 'a b.txt', 'new', 'old')
+        self.assertTrue(requests.get.call_args.args[0].endswith('/git/blobs/old'))
+        self.assertEqual(requests.put.call_args.kwargs['json']['content'], 'YWJj')
+        self.assertEqual(requests.put.call_args.kwargs['json']['sha'], 'new')
+        requests.delete.return_value.status_code = 409
+        with self.assertRaises(RepositoryError):
+            cancel_saved_upload(123, 'Boat', 'a b.txt', 'new', '')
+
+    @override_settings(GITHUB_ORG='club')
+    @patch('landing_page.github.cancel_saved_upload')
+    @patch('landing_page.github.sync_files', return_value='a' * 40)
+    def test_cancel_requires_matching_upload_receipt(self, sync, undo):
+        self.client.force_login(get_user_model().objects.create_user(username='editor', role='admin'))
+        session = self.client.session
+        session['is_admin'] = True
+        session.save()
+        project = Project.objects.create(files_name='Boat', github_repo_id=123)
+        url = reverse('landing_page:project_files', args=[project.pk])
+        upload = self.client.post(url, {'action': 'upload', 'upload_id': '1' * 32,
+                                        'file': SimpleUploadedFile('a.txt', b'abc')})
+        data = {'action': 'cancel', 'upload_id': '2' * 32, 'receipt': upload.json()['receipt']}
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        undo.assert_not_called()
+        data['upload_id'] = '1' * 32
+        self.assertTrue(self.client.post(url, data).json()['cancelled'])
+        undo.assert_called_once_with(123, 'Boat', 'a.txt', 'a' * 40, '')
+
     @override_settings(GITHUB_INSTALLATION_ID='456')
     @patch('landing_page.github.requests.get')
     def test_token_validation_diagnostics(self, get):
