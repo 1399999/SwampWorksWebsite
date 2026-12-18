@@ -1,0 +1,1074 @@
+{% extends 'landing_page/base.html' %}
+{% load static %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block content %}
+<main class="p-2 p-sm-3">
+    <header class="d-flex flex-wrap align-items-center gap-2 gap-sm-3 mb-3">
+    {% if project_id %}
+        {% url 'landing_page:edit_project' project_id as back_url %}
+    {% else %}
+        {% url 'landing_page:projects' as back_url %}
+    {% endif %}
+    <a id="files-back" href="{{ back_url }}{% if not project_id %}?draft={{ request.GET.draft }}#add-project{% endif %}"
+       class="btn btn-outline-secondary d-inline-flex align-items-center gap-2" aria-label="Back">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12H3m8-8-8 8 8 8"/>
+        </svg>
+        <span class="d-none d-sm-inline">Back</span>
+    </a>
+    <h1 id="breadcrumbs" class="h5 mb-0 text-break me-auto" title="{{ files_name }}">{{ files_name }}</h1>
+    <nav class="d-flex flex-shrink-0 justify-content-end gap-2" aria-label="File actions">
+        <div class="dropdown">
+            <button type="button" id="upload-menu" class="btn btn-primary dropdown-toggle"
+                    data-bs-toggle="dropdown" aria-expanded="false" disabled>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6"/>
+                </svg>
+                <span class="visually-hidden d-sm-none">Upload</span><span class="d-none d-sm-inline">Upload</span>
+            </button>
+            <div class="dropdown-menu" aria-labelledby="upload-menu">
+                <button type="button" class="dropdown-item" data-picker="files">Upload files</button>
+                <button type="button" class="dropdown-item" data-picker="folders">Upload folder</button>
+            </div>
+            <input hidden type="file" id="files" multiple {% if not sync_enabled %}disabled{% endif %}>
+            <input hidden type="file" id="folders" webkitdirectory multiple {% if not sync_enabled %}disabled{% endif %}>
+        </div>
+        <button type="button" class="btn btn-outline-secondary" data-create="folder" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M2 5h8l2 3h10v12H2zM12 11v6m-3-3h6"/>
+            </svg>
+            <span class="visually-hidden d-sm-none">Create folder</span><span class="d-none d-sm-inline">Create folder</span>
+        </button>
+        <button type="button" class="btn btn-outline-secondary" data-create="file" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M5 2h9l5 5v15H5zM14 2v5h5M12 11v7m-3.5-3.5h7"/>
+            </svg>
+            <span class="visually-hidden d-sm-none">Create file</span><span class="d-none d-sm-inline">Create file</span>
+        </button>
+    </nav>
+    </header>
+    <dialog id="file-editor" class="border-0 rounded-3 shadow-lg p-0" aria-labelledby="editor-path">
+        <div class="d-flex align-items-center gap-2 border-bottom p-2">
+            <h2 id="editor-path" class="h6 m-0 me-auto ps-2 text-break"></h2>
+            <button type="button" id="editor-undo" class="btn btn-outline-secondary" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>&#x21B6;</button>
+            <button type="button" id="editor-redo" class="btn btn-outline-secondary" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>&#x21B7;</button>
+            <button type="button" id="editor-close" class="btn btn-outline-secondary" title="Save and close" aria-label="Save and close">&times;</button>
+        </div>
+        <div id="editor-tabs" class="border-bottom px-3 pt-2" role="tablist" aria-label="Markdown" hidden>
+            <button id="editor-edit" type="button" role="tab" aria-controls="editor-source" aria-selected="true">Edit</button>
+            <button id="editor-preview" type="button" role="tab" aria-controls="editor-rendered" aria-selected="false">Preview</button>
+        </div>
+        <div class="editor-body" id="editor-source">
+            <div id="editor-lines" aria-hidden="true"></div>
+            <div class="editor-source">
+                <pre id="editor-colors" aria-hidden="true"></pre>
+                <textarea id="editor-text" aria-labelledby="editor-path" spellcheck="false" autocapitalize="off"
+                          autocomplete="off" wrap="off" readonly></textarea>
+            </div>
+        </div>
+        <article id="editor-rendered" role="tabpanel" aria-labelledby="editor-preview" tabindex="0" hidden></article>
+        <div class="border-top d-flex align-items-center gap-2 py-2 px-3 small">
+            <span id="editor-status" role="status" class="me-auto"></span>
+            <button type="button" id="editor-discard" class="btn btn-sm btn-outline-danger" hidden>Discard changes</button>
+        </div>
+    </dialog>
+    <dialog id="version-history" class="border-0 rounded-3 shadow-lg p-0" aria-labelledby="version-title">
+        <div class="d-flex align-items-center gap-2 border-bottom p-2">
+            <h2 id="version-title" class="h6 m-0 me-auto ps-2 text-break"></h2>
+            <button id="version-close" type="button" class="btn btn-outline-secondary" aria-label="Close history">&times;</button>
+        </div>
+        <div class="version-tabs" role="tablist" aria-label="File revisions">
+            <button type="button" id="version-more" hidden>Load older</button>
+            <div id="version-strip" role="presentation"></div>
+        </div>
+        <div id="version-panel" role="tabpanel">
+            <div id="version-code" class="editor-body">
+                <div id="version-lines" aria-hidden="true"></div>
+                <div class="editor-source">
+                    <pre id="version-colors" aria-hidden="true"></pre>
+                    <textarea id="version-text" aria-label="File version" readonly wrap="off" spellcheck="false"></textarea>
+                </div>
+            </div>
+            <div id="version-diff" hidden></div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3 p-3 border-top">
+            <label><input id="version-changes" type="checkbox" class="form-check-input me-1"> See changes</label>
+            <span class="small text-secondary me-auto" id="version-status" role="status"></span>
+            <button id="version-revert" type="button" class="btn btn-success" disabled>Revert</button>
+        </div>
+    </dialog>
+    <dialog id="create-dialog" class="border-0 rounded-4 shadow p-4" style="width:min(28rem,92vw)" aria-labelledby="create-title">
+        <form id="create-form">
+            <h2 class="h5" id="create-title"></h2>
+            <p id="create-location" class="small text-secondary text-break"></p>
+            <label for="entry-name" class="form-label">Name</label>
+            <input id="entry-name" class="form-control" maxlength="255" autocomplete="off" required autofocus>
+            <p class="small text-danger mt-2" role="alert" id="create-error"></p>
+            <div class="d-flex justify-content-end gap-2">
+                <button id="create-cancel" type="button" class="btn btn-outline-secondary">Cancel</button>
+                <button id="create-submit" class="btn btn-primary">Create</button>
+            </div>
+        </form>
+    </dialog>
+    <div role="search" class="d-flex flex-wrap align-items-center gap-3 mb-2">
+        <div class="input-group" style="max-width: 30rem">
+            <input id="file-search" class="form-control" type="text" placeholder="Search files and folders"
+                   aria-label="Search files and folders" autocomplete="off" disabled>
+            <button id="clear-search" type="button" class="btn btn-outline-secondary" title="Clear search"
+                    aria-label="Clear search" disabled>&times;</button>
+        </div>
+        <label class="form-check mb-0">
+            <input class="form-check-input" id="search-subdirectories" type="checkbox" disabled>
+            Search subdirectories
+        </label>
+    </div>
+    <div id="search-summary" class="small text-secondary" role="status"></div>
+    {% csrf_token %}
+    <p id="sync-status" role="status" class="small text-secondary">
+        {% if sync_enabled %}Loading GitHub files.{% else %}Uploads disabled. GitHub is unavailable.{% endif %}
+    </p>
+    <div class="table-responsive border rounded">
+        <table class="table table-bordered align-middle mb-0" aria-label="Project files">
+            <thead class="table-light text-nowrap">
+                <tr>
+                    <th scope="col">
+                        <input class="form-check-input" type="checkbox" id="select-all" aria-label="Select all files" disabled>
+                    </th>
+                    <th scope="col"><button type="button" data-sort="name">File name</button></th>
+                    <th scope="col"><button type="button" data-sort="type">Type</button></th>
+                    <th scope="col"><button type="button" data-sort="added">Date added</button></th>
+                    <th scope="col"><button type="button" data-sort="size">Size</button></th>
+                    <th scope="col">Actions</th>
+                </tr>
+            </thead>
+            <tbody id="file-list"></tbody>
+            <tbody id="pending-files"></tbody>
+        </table>
+    </div>
+    <div id="file-menu" popover="auto" role="menu" aria-label="File manager actions"
+         class="border rounded-3 shadow p-1"></div>
+    <template id="row-actions">
+        <div class="d-flex gap-1">
+            <button type="button" class="btn btn-sm btn-outline-success" data-action="download">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+            </button>
+            <button type="button" class="btn btn-sm" data-action="rename">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 21 5-1L21 7l-4-4L4 16zM14 6l4 4"/></svg>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-action="history">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/></svg>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+            </button>
+        </div>
+    </template>
+    <template id="file-icon">
+        <svg class="entry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/>
+        </svg>
+    </template>
+    <template id="folder-icon">
+        <svg class="entry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linejoin="round" aria-hidden="true">
+            <path fill="currentColor" fill-opacity=".13" d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>
+            <path d="M2 10h20"/>
+        </svg>
+    </template>
+    <style>
+        #file-menu { position:fixed; inset:auto; margin:0; min-width:min(13rem, 96vw);
+            max-width:96vw; max-height:96dvh; overflow:auto; background:white; color:#1f2328; }
+        #file-menu button { display:block; width:100%; padding:.4rem .8rem; text-align:left;
+            background:transparent; border:0; border-radius:.3rem; color:inherit; }
+        #file-menu button:disabled { color:#838b93; }
+        #file-menu button:enabled:is(:hover,:focus-visible) { background:#e9f5ee; }
+        #file-menu button.danger:enabled { color:#b42330; }
+        #file-menu button.danger:enabled:is(:hover,:focus-visible) { background:#fff0f1; }
+        #file-menu hr { margin:.25rem; }
+        #file-list [data-action="rename"] {
+            --bs-btn-color:#0969da; --bs-btn-border-color:#0969da;
+            --bs-btn-hover-color:white; --bs-btn-hover-bg:#0969da;
+            --bs-btn-disabled-color:#6c757d; --bs-btn-disabled-border-color:#adb5bd;
+        }
+        #file-list [data-action] svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; }
+        #editor-tabs button { padding:.5rem 1rem; background:none; border:0; border-bottom:3px solid transparent; }
+        #editor-tabs [aria-selected="true"] { border-color:#287249; font-weight:600; }
+        #editor-source[hidden] { display:none; }
+        #editor-rendered { flex:1; overflow:auto; padding:1.5rem max(1rem, (100% - 58rem)/2); overflow-wrap:anywhere; }
+        #editor-rendered :is(h1,h2) { padding-bottom:.35em; border-bottom:1px solid #d0d7de; }
+        #editor-rendered img { max-width:100%; }
+        #editor-rendered pre { background:#f6f8fa; padding:1rem; border-radius:.4rem; }
+        #editor-rendered blockquote { border-left:4px solid #d0d7de; padding-left:1rem; color:#59636e; }
+        #editor-rendered :is(td,th) { border:1px solid #d0d7de; padding:.4rem .8rem; }
+        :is(#file-editor,#version-history)[open] { display:flex; flex-direction:column; width:96vw; height:94dvh; max-height:96dvh; }
+        :is(#file-editor,#version-history)::backdrop { background:rgb(15 32 25 / 35%); backdrop-filter:blur(7px); }
+        body:has(#file-editor[open],#version-history[open]) { overflow:hidden; }
+        .version-tabs, #version-strip { display:flex; min-width:0; }
+        .version-tabs { border-bottom:1px solid #d0d7de; background:#f6f8fa; }
+        #version-strip { overflow-x:auto; flex:1; }
+        .version-tabs button { white-space:nowrap; background:none; border:0; border-bottom:3px solid transparent; padding:.7rem 1rem; font-size:.875rem; }
+        #version-strip button:last-child { font-weight:600; }
+        .version-tabs button:hover { background:#eaeef2; }
+        .version-tabs [aria-selected="true"] { background:white; border-bottom-color:#287249; }
+        #version-panel { display:flex; flex:1; min-height:0; }
+        #version-code[hidden] { display:none; }
+        #version-diff { overflow:auto; flex:1; font:14px/22px Consolas,monospace; }
+        .diff-lines { width:max-content; min-width:100%; }
+        .diff-lines div { white-space:pre; tab-size:4; padding-right:1rem; }
+        .diff-lines div > span:nth-child(-n+3) { display:inline-block; width:7ch; text-align:right; padding-right:1ch; user-select:none; color:#57606a; border-right:1px solid #d0d7de; }
+        .diff-add { background:#e6ffec; }
+        .diff-remove { background:#ffebe9; }
+        .diff-lines div > span:nth-child(3) { width:3ch; border:0; text-align:center; padding:0; }
+        .diff-add > span:nth-child(-n+2) { background:#ccffd8; }
+        .diff-remove > span:nth-child(-n+2) { background:#ffd7d5; }
+        .diff-add > span:nth-child(3) { color:#116329; }
+        .diff-remove > span:nth-child(3) { color:#82071e; }
+        .editor-body { display:flex; flex:1; min-height:0; background:#fff; color:#1f2328; }
+        .editor-source { position:relative; min-width:0; flex:1; }
+        :is(#editor-lines,#version-lines), :is(#editor-text,#version-text), :is(#editor-colors,#version-colors) {
+            font:14px/22px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+            font-variant-ligatures:none; white-space:pre; tab-size:4; margin:0; padding:12px 16px;
+        }
+        :is(#editor-lines,#version-lines) { flex:none; overflow:hidden; text-align:right; color:#656d76; background:#f6f8fa;
+            border-right:1px solid #d0d7de; user-select:none; padding-inline:12px; min-width:5ch; }
+        :is(#editor-text,#version-text), :is(#editor-colors,#version-colors) { position:absolute; inset:0; width:100%; height:100%; border:0; }
+        :is(#editor-colors,#version-colors) { pointer-events:none; overflow:hidden; color:inherit; }
+        :is(#editor-text,#version-text) { resize:none; overflow:auto; background:transparent; color:inherit; caret-color:#1f2328; }
+        :is(#editor-text,#version-text).colored { color:transparent; }
+        :is(#editor-text,#version-text)::selection { background:rgb(84 174 255 / 35%); }
+        :is(#editor-colors,#version-colors,#version-diff) .keyword { color:#cf222e; }
+        :is(#editor-colors,#version-colors,#version-diff) .string { color:#0a3069; }
+        :is(#editor-colors,#version-colors,#version-diff) .literal { color:#0550ae; }
+        :is(#editor-colors,#version-colors,#version-diff) .comment { color:#6e7781; }
+        :is(#editor-colors,#version-colors,#version-diff) .function { color:#8250df; }
+        :is(#editor-colors,#version-colors,#version-diff) .tag { color:#116329; }
+        :is(#editor-colors,#version-colors,#version-diff) .type { color:#953800; }
+        @media (forced-colors:active) {
+            :is(#editor-colors,#version-colors) { display:none; }
+            :is(#editor-text,#version-text).colored { color:CanvasText; }
+        }
+        :is(#editor-text,#version-text):focus { outline:2px solid #85ba99; outline-offset:-2px; }
+        #file-editor .btn-outline-secondary { font-size:1.4rem; line-height:1; min-width:2.5rem; }
+        .edit-file { border:0; background:none; color:inherit; padding:0; text-align:left; overflow-wrap:anywhere; }
+        .edit-file:hover { text-decoration:underline; }
+        .entry-icon { width:1.15rem; height:1.15rem; margin-right:.5rem; vertical-align:-.2em; color:#64748b; }
+        .folder-row > td { background-color:#f1faf3; }
+        .folder-row .entry-icon { color:#277348; }
+        html { scrollbar-gutter: stable; }
+        #sync-status.uploading { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #files-back.closes-tab { border-color: #e4c764; }
+        [data-sort] { background:none; border:0; padding:0; color:inherit; font:inherit; text-align:left; width:100%; }
+        [data-sort]::after { content:"↕"; margin-left:.5rem; opacity:.55; }
+        [aria-sort="ascending"] [data-sort]::after { content:"↑"; opacity:1; }
+        [aria-sort="descending"] [data-sort]::after { content:"↓"; opacity:1; }
+        [data-sort]:hover { text-decoration:underline; }
+        .upload-line { display:grid; grid-template-columns:minmax(7rem,1fr) minmax(8rem,2fr) auto auto; gap:1rem; align-items:center; }
+        .upload-line span { overflow-wrap:anywhere; }
+        .upload-line output { font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
+        .upload-line progress { width:100%; accent-color:#16834a; }
+        #file-list .uploaded > td { animation:upload-success 1.2s ease-out; }
+        @keyframes upload-success { 0%, 15% { background-color:#9de7b6; } }
+        #file-list td:nth-child(2), #file-list td:nth-child(3) { min-width: 10rem; overflow-wrap: anywhere; }
+    </style>
+</main>
+{{ inline_extensions|json_script:"inline-extensions" }}
+<script src="{% static 'landing_page/js/file-editor.js' %}?v=2"></script>
+<script src="{% static 'landing_page/js/version-history.js' %}?v=5"></script>
+<script>
+    const picker = document.getElementById('files');
+    const list = document.getElementById('file-list');
+    const selectAll = document.getElementById('select-all');
+    const selections = [];
+    const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+    let actionBusy = false;
+    function updateSelection() {
+        const count = selections.filter(box => box.checked).length;
+        selectAll.disabled = !selections.length;
+        selectAll.checked = count > 0 && count === selections.length;
+        selectAll.indeterminate = count > 0 && count < selections.length;
+        for (const box of selections) {
+            const multi = box.checked && count > 1;
+            for (const button of box.actions) {
+                const action = button.dataset.action;
+                if (action === 'history') {
+                    button.disabled = box.item.folder || actionBusy || jobs.length > 0 || creating;
+                    button.title = box.item.folder ? 'Version history is unavailable for folders' :
+                        'Version history for ' + box.item.path;
+                    button.setAttribute('aria-label', button.title);
+                    continue;
+                }
+                const disabled = multi && action === 'rename';
+                button.disabled = disabled || actionBusy || jobs.length > 0 || creating;
+                const target = multi ? count + ' selected items' : box.item.path;
+                button.title = disabled ? 'Select one item to rename' :
+                    action[0].toUpperCase() + action.slice(1) + ' ' + target;
+                button.setAttribute('aria-label', button.title);
+            }
+        }
+    }
+
+    selectAll.addEventListener('change', () => {
+        selections.forEach(box => { box.checked = selectAll.checked; });
+        updateSelection();
+    });
+    const syncEnabled = {{ sync_enabled|yesno:"true,false" }};
+    const syncStatus = document.getElementById('sync-status');
+    const uploadButton = document.getElementById('upload-menu');
+    const versions = new Map();
+
+    function requestBody(action, id) {
+        const body = new FormData();
+        body.append('action', action);
+        body.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
+        if (id) body.append('upload_id', id);
+        return body;
+    }
+
+    async function githubRequest(action, id, receipt, folder = '', file = null, extra = {}) {
+        const body = requestBody(action, id);
+        for (const [key, value] of Object.entries(extra)) body.append(key, value);
+        if (file) body.append('file', file);
+        if (folder) body.append('directory', folder);
+        if (receipt) body.append('receipt', receipt);
+        const response = await fetch(location.href, {method: 'POST', body, redirect: 'manual',
+            headers: {Accept: 'application/json'}});
+        if (response.type === 'opaqueredirect' || response.status === 401) {
+            throw new Error('Access expired. Reopen the project and check your sign-in.');
+        }
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+            const reason = response.ok ? 'The server returned a web page instead of file data. Check that Django is running the latest code.' :
+                response.status === 403 ? 'Access denied. Refresh the page and retry.' : 'The server could not complete the request.';
+            throw new Error(action + ' (HTTP ' + response.status + '): ' + reason);
+        }
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'GitHub sync failed.');
+        return result;
+    }
+
+    const sortButtons = document.querySelectorAll('button[data-sort]');
+    const collator = new Intl.Collator(undefined, {sensitivity: 'base', numeric: true});
+    let sortKey = null;
+    let direction = 0;
+
+    function orderFiles() {
+        // Map insertion order preserves the original position even on replacement.
+        const entries = Array.from(versions.values());
+        if (direction) {
+            entries.sort((a, b) => {
+                const left = a[sortKey], right = b[sortKey];
+                // GitHub's directory listing omits modification timestamps.
+                if (left == null || right == null) return Number(left == null) - Number(right == null);
+                return direction * (typeof left === 'number' ? left - right : collator.compare(left, right));
+            });
+        }
+        entries.forEach(({row}, index) => {
+            if (list.rows[index] !== row) list.insertBefore(row, list.rows[index]);
+        });
+    }
+
+    function updateSortButtons() {
+        sortButtons.forEach(button => {
+            const active = button.dataset.sort === sortKey;
+            const next = !active ? 'Sort ascending' : direction === 1 ? 'Sort descending' : 'Restore default order';
+            button.title = next;
+            button.setAttribute('aria-label', button.textContent + ' - ' + next);
+            if (active) button.parentElement.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+            else button.parentElement.removeAttribute('aria-sort');
+        });
+    }
+
+    sortButtons.forEach(button => button.addEventListener('click', () => {
+        direction = sortKey !== button.dataset.sort ? 1 : direction === 1 ? -1 : 0;
+        sortKey = direction ? button.dataset.sort : null;
+        updateSortButtons();
+        orderFiles();
+    }));
+    updateSortButtons();
+
+    function showFile(file, sha, dateAdded = file.date_added) {
+        const timestamp = Date.parse(dateAdded);
+        const added = Number.isFinite(timestamp) ? timestamp : null;
+        let row = versions.get(file.name)?.row;
+        if (!row) {
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'form-check-input';
+            box.setAttribute('aria-label', 'Select ' + file.name);
+            box.addEventListener('change', updateSelection);
+            selections.push(box);
+            row = list.insertRow();
+            row.insertCell().append(box);
+        }
+        while (row.cells.length > 1) row.deleteCell(1);
+        const values = [
+                file.name,
+                file.directory ? 'Folder' : file.type || file.name.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || 'Unknown',
+                added == null ? '-' : dateFormat.format(added),
+                file.directory ? '—' : file.size.toLocaleString() + (file.size === 1 ? ' byte' : ' bytes'),
+                '',
+            ];
+        versions.set(file.name, {row, sha, name: file.name, type: values[1], added, size: file.size});
+        values.forEach(value => {
+            row.insertCell().textContent = value;
+        });
+        return row;
+    }
+
+    const folderPicker = document.getElementById('folders');
+    const crumbs = document.getElementById('breadcrumbs');
+    const repo = crumbs.textContent;
+    const pending = document.getElementById('pending-files');
+    const directories = new Map();
+    const join = (parent, name) => parent ? parent + '/' + name : name;
+    const parentOf = path => path.split('/').slice(0, -1).join('/');
+    const leaf = path => path.split('/').pop();
+    const within = (path, dir) => !dir || path.startsWith(dir + '/');
+    let directory = '';
+    let jobs = [];
+    const folderJobs = new Map();
+    let active = null;
+    let progressRows = [];
+    let navigation = 0;
+
+    const backButton = document.getElementById('files-back');
+    function updateBackButton() {
+        const closesTab = !history.state?.hasPreviousFolder;
+        backButton.classList.toggle('closes-tab', closesTab);
+        backButton.title = closesTab ? 'Close files tab' : 'Back to previous folder';
+        backButton.setAttribute('aria-label', backButton.title);
+    }
+
+    function folderLink(path, label) {
+        const link = document.createElement('a');
+        const url = new URL(location.href);
+        if (path) url.searchParams.set('folder', path);
+        else url.searchParams.delete('folder');
+        link.href = url.href;
+        link.textContent = label;
+        link.addEventListener('click', event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            if (path === directory) return;
+            history.pushState({hasPreviousFolder: true}, '', link.href);
+            openDirectory();
+        });
+        return link;
+    }
+
+    const createButtons = document.querySelectorAll('[data-create]');
+    const dialog = document.getElementById('create-dialog');
+    const entryName = document.getElementById('entry-name');
+    const createError = document.getElementById('create-error');
+    const submitEntry = document.getElementById('create-submit');
+    const cancelEntry = document.getElementById('create-cancel');
+    let creating = false;
+
+    function updateButtons() {
+        uploadButton.disabled = actionBusy || creating || !syncEnabled || jobs.length > 0 || !directories.has(directory);
+        createButtons.forEach(button => button.disabled = uploadButton.disabled);
+        updateSelection();
+    }
+
+    createButtons.forEach(button => button.addEventListener('click', () => {
+        dialog.dataset.kind = button.dataset.create;
+        document.getElementById('create-title').textContent = 'Create ' + dialog.dataset.kind;
+        document.getElementById('create-location').textContent = directory ? join(repo, directory) : repo;
+        entryName.value = '';
+        entryName.placeholder = dialog.dataset.kind === 'file' ? 'Example.txt' : 'New folder';
+        createError.textContent = '';
+        dialog.showModal();
+    }));
+    cancelEntry.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => { if (creating) event.preventDefault(); });
+    document.getElementById('create-form').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (creating || uploadButton.disabled) return;
+        const name = entryName.value.trim();
+        const folder = dialog.dataset.kind === 'folder';
+        const base = directory;
+        const path = join(base, name);
+        const entries = directories.get(base);
+        if (!name || /[\\/\x00-\x1f]/.test(name) ||
+            ['.', '..', '.git', '.github', '.gitkeep'].includes(name.toLowerCase())) {
+            createError.textContent = 'Enter a non-reserved name without slashes.';
+            return;
+        }
+        if (entries.has(name)) {
+            createError.textContent = 'This name is already in use. Choose another name.';
+            return;
+        }
+        creating = entryName.disabled = submitEntry.disabled = cancelEntry.disabled = true;
+        updateButtons();
+        createError.textContent = '';
+        submitEntry.textContent = 'Saving…';
+        try {
+            // GitHub tracks files only. Never send a replacement SHA for a new entry.
+            const file = new File([], folder ? '.gitkeep' : name);
+            const result = await githubRequest('upload', null, null, folder ? path : base, file);
+            if (!result.sha) throw new Error('GitHub did not confirm creation.');
+            entries.set(name, {name, directory:folder, size:folder ? null : 0,
+                sha:folder ? null : result.sha, date_added:result.date_added, fresh:true});
+            if (folder) directories.delete(path);
+            dialog.close();
+            if (directory === base) {
+                searchGeneration++;
+                clearTimeout(searchTimer);
+                searching = false;
+                search.value = '';
+                render(true);
+                syncStatus.textContent = 'Created ' + path + ' on GitHub.';
+            }
+        } catch (error) {
+            createError.textContent = error.message;
+        } finally {
+            creating = entryName.disabled = submitEntry.disabled = cancelEntry.disabled = false;
+            submitEntry.textContent = 'Create';
+            updateButtons();
+        }
+    });
+
+    const search = document.getElementById('file-search');
+    const recursive = document.getElementById('search-subdirectories');
+    const clearSearch = document.getElementById('clear-search');
+    const summary = document.getElementById('search-summary');
+    let searchGeneration = 0;
+    let searchTimer;
+    let searching = false;
+    let searchError = '';
+
+    function decorateEntry(row, label, folder) {
+        if (folder) row.classList.add('folder-row');
+        const icon = document.getElementById(folder ? 'folder-icon' : 'file-icon');
+        label.prepend(icon.content.cloneNode(true));
+    }
+
+    const inlineExtensions = new Set(JSON.parse(document.getElementById('inline-extensions').textContent));
+    function inlineUrl(path) {
+        if (!inlineExtensions.has(path.split('.').pop().toLowerCase())) return null;
+        const url = new URL(location.href);
+        url.searchParams.set('view', path);
+        return url.href;
+    }
+
+    async function runAction(action, box) {
+        if (actionBusy || creating || jobs.length) return;
+        if (action === 'history') return openHistory(box.item.path, box.entry);
+        const items = (box.checked ? selections.filter(b => b.checked) : [box]).map(b => b.item);
+        const body = requestBody(action);
+        body.append('items', JSON.stringify(items));
+        if (action === 'rename') {
+            if (items.length !== 1) return;
+            const original = leaf(items[0].path);
+            const name = prompt('Rename ' + items[0].path, original)?.trim();
+            if (!name || name === original) return;
+            body.append('new_name', name);
+        }
+        if (action === 'delete') {
+            const paths = items.map(item => item.path + (item.folder ? '/' : '')).join('\n');
+            const warning = items.some(item => item.folder) ? ' All contents of selected folders will be deleted.' : '';
+            if (!confirm('Delete from GitHub?' + warning + '\n\n' + paths)) return;
+        }
+        actionBusy = true;
+        updateButtons();
+        list.inert = true;
+        syncStatus.textContent = action === 'download' ? 'Preparing download…' : 'Saving changes to GitHub…';
+        try {
+            const response = await fetch(location.href, {method:'POST', body, redirect:'error'});
+            if (!response.ok) throw new Error((await response.json()).error || 'GitHub action failed.');
+            if (action === 'download') {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(await response.blob());
+                link.download = items.length > 1 ? repo + '.zip' : leaf(items[0].path) + (items[0].folder ? '.zip' : '');
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+                syncStatus.textContent = 'Download started.';
+            } else {
+                if (!(await response.json()).ok) throw new Error('Refresh to check the repository.');
+                directories.clear();
+                await openDirectory();
+            }
+        } catch (error) {
+            syncStatus.textContent = error.message;
+        } finally {
+            actionBusy = false;
+            list.inert = false;
+            updateButtons();
+        }
+    }
+
+    function renderFiles(highlight = false) {
+        dismissMenu();
+        const entries = directories.get(directory);
+        search.disabled = recursive.disabled = !entries?.size;
+        clearSearch.disabled = !search.value;
+        const query = search.value.trim().toLocaleLowerCase();
+        const checked = new Set([...versions.values()].filter(v => v.row.cells[0].firstChild.checked).map(v => v.name));
+        list.replaceChildren();
+        selections.length = 0;
+        versions.clear();
+        const folders = [directory];
+        for (const folder of folders) {
+            for (const file of directories.get(folder)?.values() || []) {
+                const path = join(folder, file.name);
+                if (query && recursive.checked && file.directory) folders.push(path);
+                if (!file.name.toLocaleLowerCase().includes(query)) continue;
+                const name = directory ? path.slice(directory.length + 1) : path;
+                const row = showFile({...file, name}, file.sha);
+                const box = row.cells[0].firstChild;
+                box.checked = checked.has(name);
+                box.item = {path, folder:!!file.directory, sha:file.sha};
+                box.entry = file;
+                row.cells[5].append(document.getElementById('row-actions').content.cloneNode(true));
+                box.actions = row.cells[5].querySelectorAll('[data-action]');
+                box.actions.forEach(button => button.onclick = () => runAction(button.dataset.action, box));
+                if (file.directory) {
+                    row.cells[1].replaceChildren(folderLink(path, name));
+                } else {
+                    const url = inlineUrl(path);
+                    const edit = document.createElement(url ? 'a' : 'button');
+                    edit.className = 'edit-file';
+                    edit.textContent = file.name;
+                    if (url) {
+                        edit.href = url;
+                        edit.target = '_blank';
+                        edit.rel = 'noopener noreferrer';
+                        edit.title = 'Open ' + path + ' in a new tab';
+                    } else {
+                        edit.type = 'button';
+                        edit.title = 'Edit ' + path;
+                        edit.addEventListener('click', () => openEditor(path, file));
+                    }
+                    row.cells[1].replaceChildren();
+                    if (folder !== directory) row.cells[1].append(folderLink(folder, parentOf(name)), ' / ');
+                    row.cells[1].append(edit);
+                }
+                decorateEntry(row, row.cells[1], file.directory);
+                if (highlight && file.fresh) row.classList.add('uploaded');
+                file.fresh = false;
+            }
+        }
+        updateSelection();
+        if (direction) orderFiles();
+        summary.textContent = !query ? '' : searching ? 'Searching subdirectories…' : searchError ||
+            (versions.size ? versions.size + (versions.size === 1 ? ' match' : ' matches') : 'No matches');
+    }
+
+    function filterFiles() {
+        const generation = ++searchGeneration;
+        clearTimeout(searchTimer);
+        searchError = '';
+        searching = recursive.checked && !!search.value.trim();
+        renderFiles();
+        if (!searching) return;
+        // Fetch each uncached folder once, then reuse its listing as the query changes.
+        searchTimer = setTimeout(async () => {
+            const folders = [directory];
+            for (const folder of folders) {
+                if (!directories.has(folder)) {
+                    try {
+                        const {files} = await githubRequest('list', null, null, folder);
+                        if (generation !== searchGeneration) return;
+                        directories.set(folder, new Map(files.map(file => [file.name, file])));
+                    } catch {
+                        if (generation !== searchGeneration) return;
+                        searchError = 'Results are incomplete. Some folders could not be searched.';
+                    }
+                }
+                for (const file of directories.get(folder)?.values() || []) {
+                    if (file.directory) folders.push(join(folder, file.name));
+                }
+            }
+            searching = false;
+            renderFiles();
+        }, 250);
+    }
+
+    search.addEventListener('input', filterFiles);
+    recursive.addEventListener('change', filterFiles);
+    clearSearch.addEventListener('click', () => {
+        search.value = '';
+        filterFiles();
+        search.focus();
+    });
+    search.addEventListener('keydown', event => {
+        if (event.key === 'Escape') clearSearch.click();
+    });
+
+    async function openDirectory() {
+        if (dialog.open && !creating) dialog.close();
+        searchGeneration++;
+        clearTimeout(searchTimer);
+        searching = false;
+        search.value = '';
+        recursive.checked = false;
+        updateBackButton();
+        const serial = ++navigation;
+        versions.clear();
+        directory = new URL(location.href).searchParams.get('folder') || '';
+        crumbs.replaceChildren(folderLink('', repo));
+        let path = '';
+        for (const part of directory.split('/').filter(Boolean)) {
+            path = join(path, part);
+            crumbs.append(' / ', folderLink(path, part));
+        }
+        document.title = join(repo, directory);
+        render();
+        if (!directories.has(directory)) {
+            syncStatus.textContent = 'Loading GitHub files…';
+            try {
+                const {files} = await githubRequest('list', null, null, directory);
+                if (serial !== navigation) return;
+                directories.set(directory, new Map(files.map(file => [file.name, file])));
+                render();
+            } catch (error) {
+                if (serial === navigation) syncStatus.textContent = error.message;
+                return;
+            }
+        }
+        syncStatus.textContent = jobs.length ? 'Uploading files…' : 'Uploads commit directly to GitHub · 10 MiB per file';
+    }
+
+    function cancelGroup(group) {
+        for (const job of group) {
+            job.cancelled = true;
+            if (!job.finished && job !== active) job.removed = true;
+            if (job === active) githubRequest('cancel', job.id).catch(() => {});
+        }
+        render();
+    }
+
+    function refreshProgress() {
+        for (const {group, bar, count, button} of progressRows) {
+            const total = group.reduce((sum, job) => sum + job.file.size, 0);
+            const sent = group.reduce((sum, job) => sum + job.sent, 0);
+            const cancelling = group.every(job => job.cancelled);
+            button.disabled = cancelling;
+            bar.value = total ? Math.floor(100 * sent / total) : 0;
+            count.textContent = cancelling ? 'Cancelling…' : bar.value + '% · ' +
+                sent.toLocaleString() + ' / ' + total.toLocaleString() + ' bytes';
+        }
+    }
+
+    function render(highlight = false) {
+        renderFiles(highlight);
+        pending.replaceChildren();
+        progressRows = [];
+        const groups = new Map();
+        for (const job of jobs) {
+            if (!within(job.path, directory) || job.removed) continue;
+            const name = job.path.slice(directory ? directory.length + 1 : 0).split('/')[0];
+            if (!groups.has(name)) groups.set(name, []);
+            groups.get(name).push(job);
+        }
+        for (const [name, group] of groups) {
+            if (!group.some(j => !j.finished || (j.cancelled && j.receipt && !j.undoFailed))) continue;
+            const path = join(directory, name);
+            const folder = group[0].path !== path;
+            const row = pending.insertRow();
+            const cell = row.insertCell();
+            cell.colSpan = 6;
+            cell.innerHTML = '<div class="upload-line"><span></span><progress max="100" value="0"></progress>' +
+                '<output></output><button type="button" class="btn btn-sm btn-outline-danger">Cancel</button></div>';
+            const label = cell.querySelector('span');
+            label.append(folder ? folderLink(path, name + '/') : name);
+            decorateEntry(row, label, folder);
+            const bar = cell.querySelector('progress');
+            const button = cell.querySelector('button');
+            bar.setAttribute('aria-label', 'Uploading ' + name);
+            button.setAttribute('aria-label', 'Cancel upload of ' + name);
+            button.onclick = () => cancelGroup(group);
+            const count = cell.querySelector('output');
+            const total = group.reduce((sum, job) => sum + job.file.size, 0);
+            count.style.width = (18 + 2 * total.toLocaleString().length) + 'ch';
+            progressRows.push({row, group, bar, button, count});
+        }
+        refreshProgress();
+        updateButtons();
+    }
+
+    function remember(job, result) {
+        const {file, path} = job;
+        job.receipt = result.receipt;
+        job.sent = file.size;
+        directories.get(parentOf(path)).set(file.name, {
+            name:file.name, size:file.size, type:file.type, sha:result.sha, date_added:result.date_added, fresh:true
+        });
+    }
+
+    // Publish a folder row only once all of its children have settled.
+    function finishFolders() {
+        for (const [path, children] of folderJobs) {
+            if (children.some(j => !j.finished)) continue;
+            const saved = children.filter(j => j.receipt);
+            const parent = directories.get(parentOf(path));
+            if (saved.length && !parent.has(leaf(path))) {
+                const last = saved[saved.length - 1];
+                parent.set(leaf(path), {name:leaf(path), directory:true, size:null, fresh:true,
+                    date_added:directories.get(parentOf(last.path)).get(last.file.name).date_added});
+            } else if (!saved.length) {
+                parent.delete(leaf(path));
+            }
+        }
+    }
+
+    function uploadFile(job, sha) {
+        const body = requestBody('upload', job.id);
+        body.append('directory', parentOf(job.path));
+        if (sha) body.append('sha', sha);
+        body.append('file', job.file);
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', location.href);
+            xhr.responseType = 'json';
+            xhr.upload.onprogress = event => {
+                if (event.lengthComputable && event.total) {
+                    job.sent = Math.floor(job.file.size * event.loaded / event.total);
+                    refreshProgress();
+                }
+            };
+            xhr.upload.onload = () => {
+                job.sent = job.file.size;
+                syncStatus.textContent = 'Saving to GitHub · ' + job.path;
+                refreshProgress();
+            };
+            xhr.onload = () => {
+                const data = xhr.response;
+                if (xhr.status === 200 && (data?.sha || data?.cancelled)) resolve(data);
+                else reject(new Error(data?.error || 'Could not verify upload. Refresh to check GitHub.'));
+            };
+            xhr.onerror = () => reject(new Error('Connection lost. Refresh to check GitHub.'));
+            xhr.send(body);
+        });
+    }
+
+    async function startBatch(input) {
+        const files = Array.from(input.files);
+        input.value = '';
+        if (jobs.length || !directories.has(directory)) return;
+        const errors = [];
+        const base = directory;
+        const entries = directories.get(base);
+        for (const file of files) {
+            const relative = file.webkitRelativePath || file.name;
+            const parts = relative.split('/');
+            if (parts.some(part => !part || ['.', '..', '.git', '.github'].includes(part.toLowerCase()))) {
+                errors.push('Skipped reserved path ' + relative);
+                continue;
+            }
+            const existing = entries.get(parts[0]);
+            if (existing && (parts.length > 1 || existing.directory)) {
+                syncStatus.textContent = parts[0] + ' already exists. Choose a different folder name.';
+                jobs = [];
+                return;
+            }
+            const path = join(base, relative);
+            const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+            jobs.push({path, base, file, id, previous:existing, sent:0});
+        }
+        for (const job of jobs) {
+            for (let path = parentOf(job.path); path !== base; path = parentOf(path)) {
+                if (!folderJobs.has(path)) folderJobs.set(path, []);
+                folderJobs.get(path).push(job);
+                if (!directories.has(path)) directories.set(path, new Map());
+            }
+        }
+        syncStatus.classList.add('uploading');
+        render();
+        let lastScrolledRow;
+        for (const job of jobs) {
+            if (job.cancelled) {
+                job.finished = true;
+                job.removed = true;
+                continue;
+            }
+            active = job;
+            const current = progressRows.find(item => item.group.includes(job));
+            if (current && current.row !== lastScrolledRow && document.documentElement.scrollHeight > window.innerHeight) {
+                lastScrolledRow = current.row;
+                current.row.scrollIntoView({block:'nearest', inline:'nearest', behavior:'smooth'});
+            }
+            try {
+                if (job.file.size > 10 * 1024 * 1024) throw new Error('Exceeds 10 MiB.');
+                if (job.previous && !confirm('Replace ' + job.path + ' on GitHub?')) {
+                    job.cancelled = true;
+                } else {
+                    syncStatus.textContent = 'Uploading ' + job.path + '…';
+                    const result = await uploadFile(job, job.previous?.sha);
+                    if (result.cancelled) job.cancelled = true;
+                    else remember(job, result);
+                }
+            } catch (error) {
+                errors.push(job.path + ' — ' + error.message);
+            }
+            active = null;
+            job.finished = true;
+            // A folder cancellation includes children already committed earlier in this batch.
+            let undo;
+            while ((undo = jobs.find(j => j.cancelled && j.receipt && !j.undoFailed))) {
+                try {
+                    await githubRequest('cancel', undo.id, undo.receipt);
+                    const parent = directories.get(parentOf(undo.path));
+                    if (undo.previous) parent.set(undo.file.name, undo.previous);
+                    else parent.delete(undo.file.name);
+                    undo.receipt = null;
+                } catch (error) {
+                    undo.undoFailed = true;
+                    errors.push(undo.path + ' — ' + error.message);
+                }
+            }
+            finishFolders();
+            if (job.cancelled && !job.receipt) job.removed = true;
+            // Keep the same progress bar and cancel button while a folder is in flight.
+            const visible = progressRows.find(item => item.group.includes(job));
+            if (!job.cancelled && visible?.group.some(child => !child.finished && !child.cancelled)) {
+                refreshProgress();
+            } else {
+                render(true);
+            }
+        }
+        if (jobs.some(j => j.removed)) { finishFolders(); render(true); }
+        const saved = jobs.filter(j => j.receipt).length;
+        const cancelled = jobs.filter(j => j.cancelled && !j.receipt).length;
+        jobs = [];
+        let destination = directory;
+        for (const path of folderJobs.keys()) {
+            if (directories.get(path).size === 0) {
+                directories.delete(path);
+                if (within(destination, path) || destination === path) destination = parentOf(path);
+            }
+        }
+        folderJobs.clear();
+        if (destination !== directory) {
+            const url = new URL(location.href);
+            if (destination) url.searchParams.set('folder', destination);
+            else url.searchParams.delete('folder');
+            history.replaceState(history.state, '', url);
+            await openDirectory();
+        }
+        updateButtons();
+        syncStatus.classList.remove('uploading');
+        syncStatus.textContent = [saved + ' file(s) synced to GitHub.',
+            cancelled ? cancelled + ' cancelled.' : '', ...errors].join(' ');
+    }
+
+    picker.addEventListener('change', () => startBatch(picker));
+    folderPicker.addEventListener('change', () => startBatch(folderPicker));
+    document.querySelectorAll('[data-picker]').forEach(button => {
+        button.addEventListener('click', () => {
+            if (!uploadButton.disabled) document.getElementById(button.dataset.picker).click();
+        });
+    });
+    window.addEventListener('popstate', openDirectory);
+    window.addEventListener('beforeunload', event => {
+        if (jobs.length) {
+            event.preventDefault();
+            event.returnValue = true;
+        }
+    });
+    const fileMenu = document.getElementById('file-menu');
+    function menuAction(label, target, disabled = false, danger = false) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.setAttribute('role', 'menuitem');
+        option.textContent = label;
+        option.disabled = disabled || target.disabled;
+        if (danger) option.className = 'danger';
+        option.onclick = () => {
+            fileMenu.hidePopover();
+            if (target.isConnected) target.click();
+        };
+        fileMenu.append(option);
+    }
+
+    document.addEventListener('contextmenu', event => {
+        const target = event.target;
+        if (!fileMenu.showPopover || target.closest('dialog, textarea, input:not([type=checkbox]), [contenteditable]')) return;
+        event.preventDefault();
+        if (fileMenu.contains(target)) return;
+        dismissMenu();
+        fileMenu.replaceChildren();
+        const row = target.closest('#file-list tr');
+        const uploading = target.closest('#pending-files tr');
+        const checked = selections.filter(box => box.checked);
+        const box = row ? row.cells[0].firstChild : checked[0];
+        if (uploading) {
+            const link = uploading.querySelector('a');
+            if (link) menuAction('Open folder', link);
+            menuAction('Cancel upload', uploading.querySelector('button'), false, true);
+        } else if (box) {
+            const multi = box.checked && checked.length > 1;
+            const suffix = multi ? ' (' + checked.length + ')' : '';
+            if (row && !multi) {
+                const open = row.cells[1].querySelector('.edit-file, a:last-child');
+                if (open) menuAction(box.item.folder ? 'Open folder' : open.tagName === 'A' ?
+                    'Open in new tab' : 'Edit file', open, actionBusy);
+            }
+            for (const action of box.actions) {
+                const kind = action.dataset.action;
+                if (kind === 'history' && (!row || multi || box.item.folder)) continue;
+                const label = {download:'Download' + suffix, rename:'Edit name', history:'Version history', delete:'Delete' + suffix}[kind];
+                menuAction(label, action, false, kind === 'delete');
+            }
+        }
+        if (fileMenu.childElementCount) fileMenu.append(document.createElement('hr'));
+        menuAction('Upload files', document.querySelector('[data-picker="files"]'), uploadButton.disabled);
+        menuAction('Upload folder', document.querySelector('[data-picker="folders"]'), uploadButton.disabled);
+        menuAction('Create file', document.querySelector('[data-create="file"]'));
+        menuAction('Create folder', document.querySelector('[data-create="folder"]'));
+        fileMenu.append(document.createElement('hr'));
+        menuAction(selectAll.checked ? 'Deselect all' : 'Select all', selectAll);
+        fileMenu.showPopover();
+        const bounds = target.getBoundingClientRect();
+        const keyboard = !event.clientX && !event.clientY;
+        const x = keyboard ? bounds.left : event.clientX;
+        const y = keyboard ? bounds.bottom : event.clientY;
+        fileMenu.style.left = Math.max(4, Math.min(x, window.innerWidth - fileMenu.offsetWidth - 6)) + 'px';
+        fileMenu.style.top = Math.max(4, Math.min(y, window.innerHeight - fileMenu.offsetHeight - 6)) + 'px';
+        fileMenu.querySelector('button:enabled')?.focus({preventScroll:true});
+    });
+    fileMenu.addEventListener('keydown', event => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const options = [...fileMenu.querySelectorAll('button:enabled')];
+        const index = options.indexOf(document.activeElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 :
+            (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        options[next]?.focus();
+    });
+    function dismissMenu() {
+        if (fileMenu.hidePopover && fileMenu.matches(':popover-open')) fileMenu.hidePopover();
+    }
+    window.addEventListener('resize', dismissMenu);
+    window.addEventListener('scroll', dismissMenu);
+
+    const openHistory = setupVersionHistory(repo,
+        (action, extra) => githubRequest(action, null, null, '', null, extra),
+        () => renderFiles(true));
+    const openEditor = setupFileEditor({
+        repo,
+        inlineUrl,
+        preview: source => githubRequest('preview-markdown', null, null, '', new File([source], 'preview.md')),
+        read: path => githubRequest('read', null, null, '', null, {path}),
+        save: (path, file, sha) => githubRequest('upload', null, null, parentOf(path), file, {sha}),
+        refresh: () => renderFiles(true)
+    });
+    if (syncEnabled) openDirectory();
+    else updateBackButton();
+
+    backButton.addEventListener('click', event => {
+        event.preventDefault();
+        if (history.state?.hasPreviousFolder) {
+            history.back();
+            return;
+        }
+        window.close();
+        // A browser may refuse to close a manually opened tab.
+        if (!window.closed && !window.opener && !jobs.length) location.assign(backButton.href);
+    });
+</script>
+{% endblock content %}

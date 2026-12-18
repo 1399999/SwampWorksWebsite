@@ -79,6 +79,16 @@
                 {% for error in form.technologies.errors %}<div class="text-danger small mt-1">{{ error }}</div>{% endfor %}
             </div>
 
+            <section class="mb-5" aria-labelledby="project-files-heading">
+                <h2 class="h4" id="project-files-heading">Project files</h2>
+                {% if project.github_repo_id and project.files_name %}
+                    {% url 'landing_page:project_files' project.pk as files_url %}
+                    {% include 'partials/project_files_button.html' with label="Edit files" %}
+                {% else %}
+                    <button type="button" class="btn btn-outline-secondary" disabled>Edit files</button>
+                    <p class="form-text">This project has no connected GitHub repository.</p>
+                {% endif %}
+            </section>
             <h2 class="h4">Team</h2>
             <p class="text-secondary small">Tick "Remove" to delete a person. Use the faded rows to add people.</p>
             <div class="mb-5">

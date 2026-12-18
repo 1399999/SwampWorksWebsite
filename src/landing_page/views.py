@@ -1,15 +1,22 @@
 import calendar
+from uuid import uuid4
 from datetime import date
 from functools import wraps
 
 from django.conf import settings
+from django.core import signing
+from django.core.cache import cache
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
-from django.http import Http404
+from django.http import Http404, HttpResponse, JsonResponse
+from django.utils.http import content_disposition_header
+from markdown_it import MarkdownIt
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
+from . import github
+from .file_actions import file_action
 from .history import calendar_url, change
 from .forms import (
     ProjectForm, ProjectMemberFormSet, ProjectEditForm, EditMemberFormSet,
@@ -28,17 +35,10 @@ def login_required_to_post(view):
     return wrapper
 
 
-def _is_pending_member(request, project):
-    """Someone added to the project's team, while the project is still awaiting approval."""
-    return (
-        request.user.is_authenticated
-        and not project.is_approved
-        and project.members.filter(user=request.user).exists()
-    )
-
-
 def _can_manage(request, project):
-    return _is_admin(request) or _is_pending_member(request, project)
+    return _is_admin(request) or (
+        request.user.is_authenticated and project.members.filter(user=request.user).exists()
+    )
 
 
 def _is_admin(request):
@@ -169,8 +169,21 @@ def _save_new_images(project, files):
         ProjectImage.objects.create(project=project, image=uploaded)
 
 
+def _files_draft(request):
+    token = request.GET.get('draft') or request.POST.get('draft')
+    signer = signing.Signer(salt='project-files')
+    if token:
+        try:
+            return signer.unsign(token)
+        except signing.BadSignature:
+            raise Http404
+    return uuid4().hex
+
+
 @login_required_to_post
 def projects(request):
+    draft = _files_draft(request)
+    token = signing.Signer(salt='project-files').sign(draft)
     submitted = False
 
     if request.method == 'POST':
@@ -180,6 +193,8 @@ def projects(request):
         if form.is_valid() and member_formset.is_valid():
             with change(request.user, 'projects', form.instance, 'project submission', admin_only=False):
                 project = form.save(commit=False)
+                project.files_name = request.session.pop('files_' + draft, '')
+                project.github_repo_id = request.session.pop('repo_files_' + draft, None)
                 project.is_approved = False
                 project.save()
                 _save_new_images(project, form.cleaned_data['new_images'])
@@ -196,7 +211,9 @@ def projects(request):
 
     # projects still awaiting approval are shown only to the people added to them
     awaiting = Project.objects.none()
+    member_project_ids = set()
     if request.user.is_authenticated:
+        member_project_ids = set(request.user.project_memberships.values_list('project_id', flat=True))
         awaiting = (
             Project.objects.filter(is_approved=False, members__user=request.user)
             .distinct()
@@ -205,11 +222,14 @@ def projects(request):
 
     return render(request, 'landing_page/projects.html', {
         'awaiting_projects': awaiting,
+        'member_project_ids': member_project_ids,
         'ongoing_projects': approved.filter(status='ongoing'),
         'completed_projects': approved.filter(status='completed'),
         'form': form,
         'member_formset': member_formset,
         'submitted': submitted,
+        'files_draft': token,
+        'files_url': reverse('landing_page:new_project_files') + '?draft=' + token,
     })
 
 
@@ -225,10 +245,158 @@ def project_detail(request, project_id):
     return render(request, 'landing_page/project_detail.html', {'project': project, 'can_edit': can_edit})
 
 
+INLINE_TYPES = {
+    'png': 'image/png', 'apng': 'image/apng', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg',
+    'jfif': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp', 'avif': 'image/avif',
+    'bmp': 'image/bmp', 'ico': 'image/x-icon', 'svg': 'image/svg+xml', 'pdf': 'application/pdf',
+}
+
+
+def _inline_file(repo_id, files_name, path, ref=''):
+    mime = INLINE_TYPES.get(path.rpartition('.')[2].lower())
+    if not mime or not repo_id or not github.enabled():
+        raise Http404
+    try:
+        data, _ = github.read_file(repo_id, files_name, path, ref) if ref else github.read_file(repo_id, files_name, path)
+    except github.RepositoryError as exc:
+        return HttpResponse(str(exc), status=400, content_type='text/plain')
+    response = HttpResponse(data, content_type=mime)
+    response['Content-Disposition'] = content_disposition_header(False, path.split('/')[-1])
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    if mime == 'image/svg+xml':
+        response['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    return response
+
+
+def project_files(request, project_id=None):
+    if not request.user.is_authenticated:
+        return redirect('landing_page:projects')
+    if project_id is not None:
+        project = get_object_or_404(Project, pk=project_id)
+        if not _can_manage(request, project):
+            return redirect('landing_page:projects')
+        files_name = project.files_name.strip()
+        repo_id = project.github_repo_id
+        if not repo_id or not files_name:
+            raise Http404
+    else:
+        if not request.GET.get('draft'):
+            return redirect('landing_page:projects')
+        key = 'files_' + _files_draft(request)
+        files_name = request.session.get(key, '')
+        repo_id = request.session.get('repo_' + key)
+
+    if request.method == 'GET' and 'view' in request.GET:
+        return _inline_file(repo_id, files_name, request.GET['view'], request.GET.get('ref', ''))
+    action = request.POST.get('action')
+    if request.method == 'POST' and action == 'preview-markdown':
+        if not repo_id:
+            raise Http404
+        source = request.FILES.get('file')
+        if source is None or source.size > 10 * 1024 * 1024:
+            return JsonResponse({'error': 'Choose a Markdown file up to 10 MiB.'}, status=400)
+        parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
+        return JsonResponse({'html': parser.render(source.read().decode('utf-8', errors='replace'))})
+    if request.method == 'POST' and action in ('list', 'upload', 'cancel', 'read', 'download', 'rename', 'delete',
+                                             'history', 'revision', 'diff', 'restore'):
+        if not github.enabled() or not repo_id or not files_name:
+            return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
+        try:
+            directory = request.POST.get('directory', '')
+            path = request.POST.get('path', '')
+            ref = request.POST.get('ref', '')
+            if action == 'history':
+                page = request.POST.get('page', '1')
+                if not page.isdecimal() or len(page) > 8:
+                    return JsonResponse({'error': 'Invalid history page.'}, status=400)
+                return JsonResponse(github.file_history(repo_id, files_name, path, page=int(page)))
+            if action == 'diff':
+                return JsonResponse(github.compare_versions(repo_id, files_name, path,
+                                                            request.POST.get('current_ref', ''), ref))
+            if action == 'revision':
+                data, version = github.read_file(repo_id, files_name, path, ref)
+                try:
+                    text = data.decode('utf-8') if b'\x00' not in data else None
+                except UnicodeDecodeError:
+                    text = None
+                return JsonResponse({'text': text, 'sha': version, 'size': len(data)})
+            if action == 'restore':
+                return JsonResponse(github.restore_file(repo_id, files_name, path, ref, request.POST.get('sha', '')))
+            if action in ('download', 'rename', 'delete'):
+                return file_action(repo_id, files_name, action, request.POST.get('items', ''),
+                                   request.POST.get('new_name', '').strip())
+            if action == 'read':
+                return JsonResponse(github.read_text_file(repo_id, files_name, request.POST.get('path', '')))
+            if action == 'list':
+                return JsonResponse({'files': github.sync_files(repo_id, files_name, directory=directory)})
+            upload_id = request.POST.get('upload_id', '')
+            if (upload_id or action == 'cancel') and not (
+                    len(upload_id) == 32 and all(c in '0123456789abcdef' for c in upload_id)):
+                return JsonResponse({'error': 'Invalid upload ID.'}, status=400)
+            scope = f'upload:{request.user.pk}:{repo_id}:{upload_id}'
+            if action == 'cancel':
+                receipt = request.POST.get('receipt')
+                if receipt:
+                    try:
+                        filename, current, previous = signing.loads(receipt, salt=scope, max_age=86400)
+                    except signing.BadSignature:
+                        return JsonResponse({'error': 'Invalid or expired upload receipt.'}, status=400)
+                    github.cancel_saved_upload(repo_id, files_name, filename, current, previous)
+                else:
+                    cache.set(scope, True, timeout=600)
+                return JsonResponse({'cancelled': True})
+            if 'file' not in request.FILES:
+                return JsonResponse({'error': 'Choose a file first.'}, status=400)
+            upload = request.FILES['file']
+            previous = request.POST.get('sha', '')
+            result = github.sync_files(repo_id, files_name, upload, previous, directory=directory,
+                                       cancel_key=scope if upload_id else None)
+            if not result:
+                return JsonResponse({'cancelled': True})
+            if upload_id:
+                path = f'{directory}/{upload.name}' if directory else upload.name
+                result['receipt'] = signing.dumps([path, result['sha'], previous], salt=scope)
+            return JsonResponse(result)
+        except github.RepositoryError as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+
+    if not files_name:
+        name = request.POST.get('files_name', '').strip()
+        valid = 0 < len(name) <= 200 and '\x00' not in name
+        use_github = github.enabled()
+        if use_github:
+            valid = valid and github.valid_name(name)
+        confirmation = None
+        if valid and 'revise' not in request.POST:
+            confirmation = signing.Signer(salt=key).signature(f'{use_github}:{settings.GITHUB_ORG}:{name}')
+            if request.POST.get('confirm') == confirmation:
+                if use_github:
+                    try:
+                        repo_id = github.create_repository(name, key, request.user.pk)
+                    except github.RepositoryError as exc:
+                        return render(request, 'landing_page/project_files_name.html', {
+                            'name': name, 'github_error': str(exc), 'use_github': True,
+                        })
+                request.session[key] = name
+                request.session['repo_' + key] = repo_id
+                return redirect(request.get_full_path())
+        return render(request, 'landing_page/project_files_name.html', {
+            'name': name, 'confirmation': confirmation,
+            'use_github': use_github, 'github_org': settings.GITHUB_ORG,
+            'invalid': request.method == 'POST' and not valid,
+        })
+    return render(request, 'landing_page/project_files.html', {
+        'project_id': project_id,
+        'files_name': files_name,
+        'sync_enabled': bool(repo_id and github.enabled()),
+        'inline_extensions': list(INLINE_TYPES),
+    })
+
+
 def edit_project(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
 
-    # admins, or the project's own team while it is still awaiting approval
     if not _can_manage(request, project):
         return redirect('landing_page:projects')
 
@@ -259,7 +427,6 @@ def edit_project(request, project_id):
 def update_project_status(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
 
-    # admins, or the project's own team while it is still awaiting approval
     if not _can_manage(request, project):
         return redirect('landing_page:projects')
 

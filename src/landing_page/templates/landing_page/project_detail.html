@@ -50,6 +50,10 @@
                 <a href="{% url 'landing_page:projects' %}" class="btn btn-outline-dark text-uppercase">&laquo; All Projects</a>
                 {% if can_edit %}
                     <a href="{% url 'landing_page:edit_project' project.pk %}" class="btn btn-primary text-uppercase">Edit</a>
+                    {% if project.github_repo_id and project.files_name %}
+                        {% url 'landing_page:project_files' project.pk as files_url %}
+                        {% include 'partials/project_files_button.html' with label="Edit files" %}
+                    {% endif %}
                 {% endif %}
             </div>
         </div>

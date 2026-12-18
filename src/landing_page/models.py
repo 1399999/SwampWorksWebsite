@@ -10,6 +10,8 @@ class Project(models.Model):
     ]
 
     title = models.CharField(max_length=200, default='')
+    files_name = models.CharField(max_length=200, blank=True, default='', editable=False)
+    github_repo_id = models.PositiveBigIntegerField(null=True, editable=False, unique=True)
     description = models.TextField()
     technologies = models.CharField(
         max_length=300,
