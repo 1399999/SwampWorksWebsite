@@ -123,6 +123,21 @@
             <tbody id="pending-files"></tbody>
         </table>
     </div>
+    <div id="file-menu" popover="auto" role="menu" aria-label="File manager actions"
+         class="border rounded-3 shadow p-1"></div>
+    <template id="row-actions">
+        <div class="d-flex gap-1">
+            <button type="button" class="btn btn-sm btn-outline-success" data-action="download">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+            </button>
+            <button type="button" class="btn btn-sm" data-action="rename">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 21 5-1L21 7l-4-4L4 16zM14 6l4 4"/></svg>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+            </button>
+        </div>
+    </template>
     <template id="file-icon">
         <svg class="entry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -137,6 +152,21 @@
         </svg>
     </template>
     <style>
+        #file-menu { position:fixed; inset:auto; margin:0; min-width:min(13rem, 96vw);
+            max-width:96vw; max-height:96dvh; overflow:auto; background:white; color:#1f2328; }
+        #file-menu button { display:block; width:100%; padding:.4rem .8rem; text-align:left;
+            background:transparent; border:0; border-radius:.3rem; color:inherit; }
+        #file-menu button:disabled { color:#838b93; }
+        #file-menu button:enabled:is(:hover,:focus-visible) { background:#e9f5ee; }
+        #file-menu button.danger:enabled { color:#b42330; }
+        #file-menu button.danger:enabled:is(:hover,:focus-visible) { background:#fff0f1; }
+        #file-menu hr { margin:.25rem; }
+        #file-list [data-action="rename"] {
+            --bs-btn-color:#0969da; --bs-btn-border-color:#0969da;
+            --bs-btn-hover-color:white; --bs-btn-hover-bg:#0969da;
+            --bs-btn-disabled-color:#6c757d; --bs-btn-disabled-border-color:#adb5bd;
+        }
+        #file-list [data-action] svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; }
         #editor-tabs button { padding:.5rem 1rem; background:none; border:0; border-bottom:3px solid transparent; }
         #editor-tabs [aria-selected="true"] { border-color:#287249; font-weight:600; }
         #editor-source[hidden] { display:none; }
@@ -206,11 +236,24 @@
     const selections = [];
     const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
+    let actionBusy = false;
     function updateSelection() {
         const count = selections.filter(box => box.checked).length;
         selectAll.disabled = !selections.length;
         selectAll.checked = count > 0 && count === selections.length;
         selectAll.indeterminate = count > 0 && count < selections.length;
+        for (const box of selections) {
+            const multi = box.checked && count > 1;
+            for (const button of box.actions) {
+                const action = button.dataset.action;
+                const disabled = multi && action === 'rename';
+                button.disabled = disabled || actionBusy || jobs.length > 0 || creating;
+                const target = multi ? count + ' selected items' : box.item.path;
+                button.title = disabled ? 'Select one item to rename' :
+                    action[0].toUpperCase() + action.slice(1) + ' ' + target;
+                button.setAttribute('aria-label', button.title);
+            }
+        }
     }
 
     selectAll.addEventListener('change', () => {
@@ -364,8 +407,9 @@
     let creating = false;
 
     function updateButtons() {
-        uploadButton.disabled = creating || !syncEnabled || jobs.length > 0 || !directories.has(directory);
+        uploadButton.disabled = actionBusy || creating || !syncEnabled || jobs.length > 0 || !directories.has(directory);
         createButtons.forEach(button => button.disabled = uploadButton.disabled);
+        updateSelection();
     }
 
     createButtons.forEach(button => button.addEventListener('click', () => {
@@ -449,7 +493,53 @@
         return url.href;
     }
 
+    async function runAction(action, box) {
+        if (actionBusy || creating || jobs.length) return;
+        const items = (box.checked ? selections.filter(b => b.checked) : [box]).map(b => b.item);
+        const body = requestBody(action);
+        body.append('items', JSON.stringify(items));
+        if (action === 'rename') {
+            if (items.length !== 1) return;
+            const original = leaf(items[0].path);
+            const name = prompt('Rename ' + items[0].path, original)?.trim();
+            if (!name || name === original) return;
+            body.append('new_name', name);
+        }
+        if (action === 'delete') {
+            const paths = items.map(item => item.path + (item.folder ? '/' : '')).join('\n');
+            const warning = items.some(item => item.folder) ? ' All contents of selected folders will be deleted.' : '';
+            if (!confirm('Delete from GitHub?' + warning + '\n\n' + paths)) return;
+        }
+        actionBusy = true;
+        updateButtons();
+        list.inert = true;
+        syncStatus.textContent = action === 'download' ? 'Preparing download…' : 'Saving changes to GitHub…';
+        try {
+            const response = await fetch(location.href, {method:'POST', body, redirect:'error'});
+            if (!response.ok) throw new Error((await response.json()).error || 'GitHub action failed.');
+            if (action === 'download') {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(await response.blob());
+                link.download = items.length > 1 ? repo + '.zip' : leaf(items[0].path) + (items[0].folder ? '.zip' : '');
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+                syncStatus.textContent = 'Download started.';
+            } else {
+                if (!(await response.json()).ok) throw new Error('Refresh to check the repository.');
+                directories.clear();
+                await openDirectory();
+            }
+        } catch (error) {
+            syncStatus.textContent = error.message;
+        } finally {
+            actionBusy = false;
+            list.inert = false;
+            updateButtons();
+        }
+    }
+
     function renderFiles(highlight = false) {
+        dismissMenu();
         const entries = directories.get(directory);
         search.disabled = recursive.disabled = !entries?.size;
         clearSearch.disabled = !search.value;
@@ -466,7 +556,12 @@
                 if (!file.name.toLocaleLowerCase().includes(query)) continue;
                 const name = directory ? path.slice(directory.length + 1) : path;
                 const row = showFile({...file, name}, file.sha);
-                row.cells[0].firstChild.checked = checked.has(name);
+                const box = row.cells[0].firstChild;
+                box.checked = checked.has(name);
+                box.item = {path, folder:!!file.directory, sha:file.sha};
+                row.cells[5].append(document.getElementById('row-actions').content.cloneNode(true));
+                box.actions = row.cells[5].querySelectorAll('[data-action]');
+                box.actions.forEach(button => button.onclick = () => runAction(button.dataset.action, box));
                 if (file.directory) {
                     row.cells[1].replaceChildren(folderLink(path, name));
                 } else {
@@ -811,6 +906,81 @@
             event.returnValue = true;
         }
     });
+    const fileMenu = document.getElementById('file-menu');
+    function menuAction(label, target, disabled = false, danger = false) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.setAttribute('role', 'menuitem');
+        option.textContent = label;
+        option.disabled = disabled || target.disabled;
+        if (danger) option.className = 'danger';
+        option.onclick = () => {
+            fileMenu.hidePopover();
+            if (target.isConnected) target.click();
+        };
+        fileMenu.append(option);
+    }
+
+    document.addEventListener('contextmenu', event => {
+        const target = event.target;
+        if (!fileMenu.showPopover || target.closest('dialog, textarea, input:not([type=checkbox]), [contenteditable]')) return;
+        event.preventDefault();
+        if (fileMenu.contains(target)) return;
+        dismissMenu();
+        fileMenu.replaceChildren();
+        const row = target.closest('#file-list tr');
+        const uploading = target.closest('#pending-files tr');
+        const checked = selections.filter(box => box.checked);
+        const box = row ? row.cells[0].firstChild : checked[0];
+        if (uploading) {
+            const link = uploading.querySelector('a');
+            if (link) menuAction('Open folder', link);
+            menuAction('Cancel upload', uploading.querySelector('button'), false, true);
+        } else if (box) {
+            const multi = box.checked && checked.length > 1;
+            const suffix = multi ? ' (' + checked.length + ')' : '';
+            if (row && !multi) {
+                const open = row.cells[1].querySelector('.edit-file, a:last-child');
+                if (open) menuAction(box.item.folder ? 'Open folder' : open.tagName === 'A' ?
+                    'Open in new tab' : 'Edit file', open, actionBusy);
+            }
+            for (const action of box.actions) {
+                const kind = action.dataset.action;
+                const label = {download:'Download' + suffix, rename:'Edit name', delete:'Delete' + suffix}[kind];
+                menuAction(label, action, false, kind === 'delete');
+            }
+        }
+        if (fileMenu.childElementCount) fileMenu.append(document.createElement('hr'));
+        menuAction('Upload files', document.querySelector('[data-picker="files"]'), uploadButton.disabled);
+        menuAction('Upload folder', document.querySelector('[data-picker="folders"]'), uploadButton.disabled);
+        menuAction('Create file', document.querySelector('[data-create="file"]'));
+        menuAction('Create folder', document.querySelector('[data-create="folder"]'));
+        fileMenu.append(document.createElement('hr'));
+        menuAction(selectAll.checked ? 'Deselect all' : 'Select all', selectAll);
+        fileMenu.showPopover();
+        const bounds = target.getBoundingClientRect();
+        const keyboard = !event.clientX && !event.clientY;
+        const x = keyboard ? bounds.left : event.clientX;
+        const y = keyboard ? bounds.bottom : event.clientY;
+        fileMenu.style.left = Math.max(4, Math.min(x, window.innerWidth - fileMenu.offsetWidth - 6)) + 'px';
+        fileMenu.style.top = Math.max(4, Math.min(y, window.innerHeight - fileMenu.offsetHeight - 6)) + 'px';
+        fileMenu.querySelector('button:enabled')?.focus({preventScroll:true});
+    });
+    fileMenu.addEventListener('keydown', event => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const options = [...fileMenu.querySelectorAll('button:enabled')];
+        const index = options.indexOf(document.activeElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 :
+            (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        options[next]?.focus();
+    });
+    function dismissMenu() {
+        if (fileMenu.hidePopover && fileMenu.matches(':popover-open')) fileMenu.hidePopover();
+    }
+    window.addEventListener('resize', dismissMenu);
+    window.addEventListener('scroll', dismissMenu);
+
     const openEditor = setupFileEditor({
         repo,
         inlineUrl,

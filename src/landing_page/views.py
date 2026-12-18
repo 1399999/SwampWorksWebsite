@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import github
+from .file_actions import file_action
 from .history import calendar_url, change
 from .forms import (
     ProjectForm, ProjectMemberFormSet, ProjectEditForm, EditMemberFormSet,
@@ -301,11 +302,14 @@ def project_files(request, project_id=None):
             return JsonResponse({'error': 'Choose a Markdown file up to 10 MiB.'}, status=400)
         parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
         return JsonResponse({'html': parser.render(source.read().decode('utf-8', errors='replace'))})
-    if request.method == 'POST' and action in ('list', 'upload', 'cancel', 'read'):
+    if request.method == 'POST' and action in ('list', 'upload', 'cancel', 'read', 'download', 'rename', 'delete'):
         if not github.enabled() or not repo_id or not files_name:
             return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
         try:
             directory = request.POST.get('directory', '')
+            if action in ('download', 'rename', 'delete'):
+                return file_action(repo_id, files_name, action, request.POST.get('items', ''),
+                                   request.POST.get('new_name', '').strip())
             if action == 'read':
                 return JsonResponse(github.read_text_file(repo_id, files_name, request.POST.get('path', '')))
             if action == 'list':
