@@ -75,6 +75,31 @@
             <button type="button" id="editor-discard" class="btn btn-sm btn-outline-danger" hidden>Discard changes</button>
         </div>
     </dialog>
+    <dialog id="version-history" class="border-0 rounded-3 shadow-lg p-0" aria-labelledby="version-title">
+        <div class="d-flex align-items-center gap-2 border-bottom p-2">
+            <h2 id="version-title" class="h6 m-0 me-auto ps-2 text-break"></h2>
+            <button id="version-close" type="button" class="btn btn-outline-secondary" aria-label="Close history">&times;</button>
+        </div>
+        <div class="version-tabs" role="tablist" aria-label="File revisions">
+            <button type="button" id="version-more" hidden>Load older</button>
+            <div id="version-strip" role="presentation"></div>
+        </div>
+        <div id="version-panel" role="tabpanel">
+            <div id="version-code" class="editor-body">
+                <div id="version-lines" aria-hidden="true"></div>
+                <div class="editor-source">
+                    <pre id="version-colors" aria-hidden="true"></pre>
+                    <textarea id="version-text" aria-label="File version" readonly wrap="off" spellcheck="false"></textarea>
+                </div>
+            </div>
+            <div id="version-diff" hidden></div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3 p-3 border-top">
+            <label><input id="version-changes" type="checkbox" class="form-check-input me-1"> See changes</label>
+            <span class="small text-secondary me-auto" id="version-status" role="status"></span>
+            <button id="version-revert" type="button" class="btn btn-success" disabled>Revert</button>
+        </div>
+    </dialog>
     <dialog id="create-dialog" class="border-0 rounded-4 shadow p-4" style="width:min(28rem,92vw)" aria-labelledby="create-title">
         <form id="create-form">
             <h2 class="h5" id="create-title"></h2>
@@ -133,6 +158,9 @@
             <button type="button" class="btn btn-sm" data-action="rename">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 21 5-1L21 7l-4-4L4 16zM14 6l4 4"/></svg>
             </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-action="history">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/></svg>
+            </button>
             <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
             </button>
@@ -176,34 +204,54 @@
         #editor-rendered pre { background:#f6f8fa; padding:1rem; border-radius:.4rem; }
         #editor-rendered blockquote { border-left:4px solid #d0d7de; padding-left:1rem; color:#59636e; }
         #editor-rendered :is(td,th) { border:1px solid #d0d7de; padding:.4rem .8rem; }
-        #file-editor[open] { display:flex; flex-direction:column; width:96vw; height:94dvh; max-height:96dvh; }
-        #file-editor::backdrop { background:rgb(15 32 25 / 35%); backdrop-filter:blur(7px); }
-        body:has(#file-editor[open]) { overflow:hidden; }
+        :is(#file-editor,#version-history)[open] { display:flex; flex-direction:column; width:96vw; height:94dvh; max-height:96dvh; }
+        :is(#file-editor,#version-history)::backdrop { background:rgb(15 32 25 / 35%); backdrop-filter:blur(7px); }
+        body:has(#file-editor[open],#version-history[open]) { overflow:hidden; }
+        .version-tabs, #version-strip { display:flex; min-width:0; }
+        .version-tabs { border-bottom:1px solid #d0d7de; background:#f6f8fa; }
+        #version-strip { overflow-x:auto; flex:1; }
+        .version-tabs button { white-space:nowrap; background:none; border:0; border-bottom:3px solid transparent; padding:.7rem 1rem; font-size:.875rem; }
+        #version-strip button:last-child { font-weight:600; }
+        .version-tabs button:hover { background:#eaeef2; }
+        .version-tabs [aria-selected="true"] { background:white; border-bottom-color:#287249; }
+        #version-panel { display:flex; flex:1; min-height:0; }
+        #version-code[hidden] { display:none; }
+        #version-diff { overflow:auto; flex:1; font:14px/22px Consolas,monospace; }
+        .diff-lines { width:max-content; min-width:100%; }
+        .diff-lines div { white-space:pre; tab-size:4; padding-right:1rem; }
+        .diff-lines div > span:nth-child(-n+3) { display:inline-block; width:7ch; text-align:right; padding-right:1ch; user-select:none; color:#57606a; border-right:1px solid #d0d7de; }
+        .diff-add { background:#e6ffec; }
+        .diff-remove { background:#ffebe9; }
+        .diff-lines div > span:nth-child(3) { width:3ch; border:0; text-align:center; padding:0; }
+        .diff-add > span:nth-child(-n+2) { background:#ccffd8; }
+        .diff-remove > span:nth-child(-n+2) { background:#ffd7d5; }
+        .diff-add > span:nth-child(3) { color:#116329; }
+        .diff-remove > span:nth-child(3) { color:#82071e; }
         .editor-body { display:flex; flex:1; min-height:0; background:#fff; color:#1f2328; }
         .editor-source { position:relative; min-width:0; flex:1; }
-        #editor-lines, #editor-text, #editor-colors {
+        :is(#editor-lines,#version-lines), :is(#editor-text,#version-text), :is(#editor-colors,#version-colors) {
             font:14px/22px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
             font-variant-ligatures:none; white-space:pre; tab-size:4; margin:0; padding:12px 16px;
         }
-        #editor-lines { flex:none; overflow:hidden; text-align:right; color:#656d76; background:#f6f8fa;
+        :is(#editor-lines,#version-lines) { flex:none; overflow:hidden; text-align:right; color:#656d76; background:#f6f8fa;
             border-right:1px solid #d0d7de; user-select:none; padding-inline:12px; min-width:5ch; }
-        #editor-text, #editor-colors { position:absolute; inset:0; width:100%; height:100%; border:0; }
-        #editor-colors { pointer-events:none; overflow:hidden; color:inherit; }
-        #editor-text { resize:none; overflow:auto; background:transparent; color:inherit; caret-color:#1f2328; }
-        #editor-text.colored { color:transparent; }
-        #editor-text::selection { background:rgb(84 174 255 / 35%); }
-        #editor-colors .keyword { color:#cf222e; }
-        #editor-colors .string { color:#0a3069; }
-        #editor-colors .literal { color:#0550ae; }
-        #editor-colors .comment { color:#6e7781; }
-        #editor-colors .function { color:#8250df; }
-        #editor-colors .tag { color:#116329; }
-        #editor-colors .type { color:#953800; }
+        :is(#editor-text,#version-text), :is(#editor-colors,#version-colors) { position:absolute; inset:0; width:100%; height:100%; border:0; }
+        :is(#editor-colors,#version-colors) { pointer-events:none; overflow:hidden; color:inherit; }
+        :is(#editor-text,#version-text) { resize:none; overflow:auto; background:transparent; color:inherit; caret-color:#1f2328; }
+        :is(#editor-text,#version-text).colored { color:transparent; }
+        :is(#editor-text,#version-text)::selection { background:rgb(84 174 255 / 35%); }
+        :is(#editor-colors,#version-colors,#version-diff) .keyword { color:#cf222e; }
+        :is(#editor-colors,#version-colors,#version-diff) .string { color:#0a3069; }
+        :is(#editor-colors,#version-colors,#version-diff) .literal { color:#0550ae; }
+        :is(#editor-colors,#version-colors,#version-diff) .comment { color:#6e7781; }
+        :is(#editor-colors,#version-colors,#version-diff) .function { color:#8250df; }
+        :is(#editor-colors,#version-colors,#version-diff) .tag { color:#116329; }
+        :is(#editor-colors,#version-colors,#version-diff) .type { color:#953800; }
         @media (forced-colors:active) {
-            #editor-colors { display:none; }
-            #editor-text.colored { color:CanvasText; }
+            :is(#editor-colors,#version-colors) { display:none; }
+            :is(#editor-text,#version-text).colored { color:CanvasText; }
         }
-        #editor-text:focus { outline:2px solid #85ba99; outline-offset:-2px; }
+        :is(#editor-text,#version-text):focus { outline:2px solid #85ba99; outline-offset:-2px; }
         #file-editor .btn-outline-secondary { font-size:1.4rem; line-height:1; min-width:2.5rem; }
         .edit-file { border:0; background:none; color:inherit; padding:0; text-align:left; overflow-wrap:anywhere; }
         .edit-file:hover { text-decoration:underline; }
@@ -228,7 +276,8 @@
     </style>
 </main>
 {{ inline_extensions|json_script:"inline-extensions" }}
-<script src="{% static 'landing_page/js/file-editor.js' %}"></script>
+<script src="{% static 'landing_page/js/file-editor.js' %}?v=2"></script>
+<script src="{% static 'landing_page/js/version-history.js' %}?v=5"></script>
 <script>
     const picker = document.getElementById('files');
     const list = document.getElementById('file-list');
@@ -246,6 +295,13 @@
             const multi = box.checked && count > 1;
             for (const button of box.actions) {
                 const action = button.dataset.action;
+                if (action === 'history') {
+                    button.disabled = box.item.folder || actionBusy || jobs.length > 0 || creating;
+                    button.title = box.item.folder ? 'Version history is unavailable for folders' :
+                        'Version history for ' + box.item.path;
+                    button.setAttribute('aria-label', button.title);
+                    continue;
+                }
                 const disabled = multi && action === 'rename';
                 button.disabled = disabled || actionBusy || jobs.length > 0 || creating;
                 const target = multi ? count + ' selected items' : box.item.path;
@@ -279,9 +335,15 @@
         if (file) body.append('file', file);
         if (folder) body.append('directory', folder);
         if (receipt) body.append('receipt', receipt);
-        const response = await fetch(location.href, {method: 'POST', body, redirect: 'error'});
+        const response = await fetch(location.href, {method: 'POST', body, redirect: 'manual',
+            headers: {Accept: 'application/json'}});
+        if (response.type === 'opaqueredirect' || response.status === 401) {
+            throw new Error('Access expired. Reopen the project and check your sign-in.');
+        }
         if (!response.headers.get('content-type')?.includes('application/json')) {
-            throw new Error('Refresh the page and check your sign-in.');
+            const reason = response.ok ? 'The server returned a web page instead of file data. Check that Django is running the latest code.' :
+                response.status === 403 ? 'Access denied. Refresh the page and retry.' : 'The server could not complete the request.';
+            throw new Error(action + ' (HTTP ' + response.status + '): ' + reason);
         }
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'GitHub sync failed.');
@@ -495,6 +557,7 @@
 
     async function runAction(action, box) {
         if (actionBusy || creating || jobs.length) return;
+        if (action === 'history') return openHistory(box.item.path, box.entry);
         const items = (box.checked ? selections.filter(b => b.checked) : [box]).map(b => b.item);
         const body = requestBody(action);
         body.append('items', JSON.stringify(items));
@@ -559,6 +622,7 @@
                 const box = row.cells[0].firstChild;
                 box.checked = checked.has(name);
                 box.item = {path, folder:!!file.directory, sha:file.sha};
+                box.entry = file;
                 row.cells[5].append(document.getElementById('row-actions').content.cloneNode(true));
                 box.actions = row.cells[5].querySelectorAll('[data-action]');
                 box.actions.forEach(button => button.onclick = () => runAction(button.dataset.action, box));
@@ -946,7 +1010,8 @@
             }
             for (const action of box.actions) {
                 const kind = action.dataset.action;
-                const label = {download:'Download' + suffix, rename:'Edit name', delete:'Delete' + suffix}[kind];
+                if (kind === 'history' && (!row || multi || box.item.folder)) continue;
+                const label = {download:'Download' + suffix, rename:'Edit name', history:'Version history', delete:'Delete' + suffix}[kind];
                 menuAction(label, action, false, kind === 'delete');
             }
         }
@@ -981,6 +1046,9 @@
     window.addEventListener('resize', dismissMenu);
     window.addEventListener('scroll', dismissMenu);
 
+    const openHistory = setupVersionHistory(repo,
+        (action, extra) => githubRequest(action, null, null, '', null, extra),
+        () => renderFiles(true));
     const openEditor = setupFileEditor({
         repo,
         inlineUrl,

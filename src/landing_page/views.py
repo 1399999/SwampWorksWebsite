@@ -256,12 +256,12 @@ INLINE_TYPES = {
 }
 
 
-def _inline_file(repo_id, files_name, path):
+def _inline_file(repo_id, files_name, path, ref=''):
     mime = INLINE_TYPES.get(path.rpartition('.')[2].lower())
     if not mime or not repo_id or not github.enabled():
         raise Http404
     try:
-        data, _ = github.read_file(repo_id, files_name, path)
+        data, _ = github.read_file(repo_id, files_name, path, ref) if ref else github.read_file(repo_id, files_name, path)
     except github.RepositoryError as exc:
         return HttpResponse(str(exc), status=400, content_type='text/plain')
     response = HttpResponse(data, content_type=mime)
@@ -292,7 +292,7 @@ def project_files(request, project_id=None):
         repo_id = request.session.get('repo_' + key)
 
     if request.method == 'GET' and 'view' in request.GET:
-        return _inline_file(repo_id, files_name, request.GET['view'])
+        return _inline_file(repo_id, files_name, request.GET['view'], request.GET.get('ref', ''))
     action = request.POST.get('action')
     if request.method == 'POST' and action == 'preview-markdown':
         if not repo_id:
@@ -302,11 +302,31 @@ def project_files(request, project_id=None):
             return JsonResponse({'error': 'Choose a Markdown file up to 10 MiB.'}, status=400)
         parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
         return JsonResponse({'html': parser.render(source.read().decode('utf-8', errors='replace'))})
-    if request.method == 'POST' and action in ('list', 'upload', 'cancel', 'read', 'download', 'rename', 'delete'):
+    if request.method == 'POST' and action in ('list', 'upload', 'cancel', 'read', 'download', 'rename', 'delete',
+                                             'history', 'revision', 'diff', 'restore'):
         if not github.enabled() or not repo_id or not files_name:
             return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
         try:
             directory = request.POST.get('directory', '')
+            path = request.POST.get('path', '')
+            ref = request.POST.get('ref', '')
+            if action == 'history':
+                page = request.POST.get('page', '1')
+                if not page.isdecimal() or len(page) > 8:
+                    return JsonResponse({'error': 'Invalid history page.'}, status=400)
+                return JsonResponse(github.file_history(repo_id, files_name, path, page=int(page)))
+            if action == 'diff':
+                return JsonResponse(github.compare_versions(repo_id, files_name, path,
+                                                            request.POST.get('current_ref', ''), ref))
+            if action == 'revision':
+                data, version = github.read_file(repo_id, files_name, path, ref)
+                try:
+                    text = data.decode('utf-8') if b'\x00' not in data else None
+                except UnicodeDecodeError:
+                    text = None
+                return JsonResponse({'text': text, 'sha': version, 'size': len(data)})
+            if action == 'restore':
+                return JsonResponse(github.restore_file(repo_id, files_name, path, ref, request.POST.get('sha', '')))
             if action in ('download', 'rename', 'delete'):
                 return file_action(repo_id, files_name, action, request.POST.get('items', ''),
                                    request.POST.get('new_name', '').strip())

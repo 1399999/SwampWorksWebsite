@@ -13,6 +13,67 @@ from .models import ClubMeeting, DocumentChange, Project
 @override_settings(GITHUB_ORG='', GITHUB_APP_ID='', GITHUB_INSTALLATION_ID='', GITHUB_PRIVATE_KEY_PATH='')
 class ProjectFilesTests(TestCase):
     @override_settings(GITHUB_ORG='club')
+    @patch('landing_page.github._contents_options', return_value={})
+    @patch('landing_page.github.requests.get')
+    def test_history_pages_return_json_with_missing_commit_metadata(self, get, options):
+        project = Project.objects.create(files_name='Boat', github_repo_id=123)
+        url = reverse('landing_page:project_files', args=[project.pk])
+        self.client.force_login(get_user_model().objects.create_user(username='editor', role='admin'))
+        response = get.return_value
+        response.status_code = 200
+        response.links = {'next': {}}
+        response.json.return_value = [
+            {'sha': f'{i:040x}', 'commit': {'committer': None, 'message': None}}
+            for i in range(25)]
+        data = self.client.post(url, {'action': 'history', 'page': '2', 'path': 'docs/test.md'}).json()
+        self.assertEqual(len(data['commits']), 25)
+        self.assertTrue(data['more'])
+        self.assertEqual(get.call_args.kwargs['params'], {'page': 2, 'per_page': 25, 'path': 'docs/test.md'})
+
+    @override_settings(GITHUB_ORG='club')
+    @patch('landing_page.github._contents_options', return_value={})
+    @patch('landing_page.github.requests')
+    def test_file_history_diff_and_restore(self, requests, options):
+        from .github import compare_versions, file_history, restore_file, RepositoryError
+
+        requests.RequestException = OSError
+        ref, old, current = 'a' * 40, 'b' * 40, 'c' * 40
+        path = 'docs/a #.txt'
+        date = '2026-01-02T15:00:00Z'
+        response = requests.get.return_value
+        response.status_code = 200
+        response.links = {'next': {}}
+        response.json.return_value = [
+            {'sha': ref, 'commit': {'committer': {'date': date}, 'message': 'First line\nDetails'}}]
+        history = file_history(123, 'Boat', path)
+        self.assertTrue(history['more'])
+        self.assertEqual(history['commits'][0], {'date': date, 'ref': ref, 'message': 'First line'})
+        self.assertEqual(requests.get.call_args.kwargs['params']['path'], path)
+        response.links = {}
+        with patch('landing_page.github.read_file') as read:
+            read.side_effect = [(b'first\nnew\nlast\n', current), (b'first\nold\nlast\n', old)]
+            diff = compare_versions(123, 'Boat', path, current, ref)
+            self.assertEqual([call.args[-1] for call in read.call_args_list], [current, ref])
+            self.assertEqual(diff['runs'], [(' ', ['first\n']), ('-', ['new\n']),
+                                            ('+', ['old\n']), (' ', ['last\n'])])
+            read.side_effect = [(b'first\nnew\nlast\n', current)]
+            unchanged = compare_versions(123, 'Boat', path, current, current)
+            self.assertEqual((unchanged['additions'], unchanged['deletions']), (0, 0))
+        response.json.return_value = dict(type='file', sha=old, size=3, content='YWJj', encoding='base64')
+        requests.put.return_value.status_code = 200
+        requests.put.return_value.json.return_value = {'content': {'sha': old}}
+        self.assertEqual(restore_file(123, 'Boat', path, ref, current)['size'], 3)
+        self.assertEqual(requests.get.call_args.kwargs['params'], {'ref': ref})
+        body = requests.put.call_args.kwargs['json']
+        self.assertEqual(body['sha'], current)
+        self.assertEqual(body['content'], 'YWJj')
+        requests.put.return_value.status_code = 409
+        with self.assertRaises(RepositoryError):
+            restore_file(123, 'Boat', path, ref, current)
+        with self.assertRaises(RepositoryError):
+            restore_file(123, 'Boat', path, 'invalid', current)
+
+    @override_settings(GITHUB_ORG='club')
     @patch('landing_page.github.read_file')
     def test_inline_files_and_markdown_preview(self, read_file):
         project = Project.objects.create(files_name='Boat', github_repo_id=123)

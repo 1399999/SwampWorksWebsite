@@ -247,17 +247,9 @@ function setupFileEditor({repo, read, save, refresh, preview, inlineUrl}) {
         }
     };
 }
-function setupCodeDisplay(text) {
-    const lines = document.getElementById('editor-lines');
-    const colors = document.getElementById('editor-colors');
+function setupCodeDisplay(text, lines = document.getElementById('editor-lines'),
+                          colors = document.getElementById('editor-colors')) {
     const lineHeight = parseFloat(getComputedStyle(text).lineHeight);
-    const keywords = new Set(('abstract as async await break case catch class const continue def default ' +
-        'delegate delete do elif else enum except export extends finally for foreach from function if implements ' +
-        'import in instanceof interface internal is lambda let namespace new not of or and override pass private ' +
-        'protected public raise readonly return static struct switch throw try typeof using var while with yield ' +
-        'auto extern final fn func go include match mod mut package pub require self super this trait use virtual ' +
-        'select insert update where join group order by into values create table end then fi done').split(' '));
-    const types = new Set('bool boolean byte char decimal double float int long object short string uint void'.split(' '));
     let count = 1;
     let first = -1;
     let last = -1;
@@ -280,55 +272,19 @@ function setupCodeDisplay(text) {
         colors.scrollLeft = text.scrollLeft;
     }
 
-    function highlight(source) {
-        const markup = /^(html?|xml|svg|vue|svelte|jsx|tsx)$/.test(extension);
-        const hash = /^(pyw?|rb|sh|bash|ps1|ya?ml|toml|r|pl|php|ini|dockerfile)$/.test(extension);
-        const sql = extension === 'sql';
-        const style = /^(s?css|less)$/.test(extension);
-        const comment = sql ? /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/ :
-            hash ? /#[^\n]*/ : /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/;
-        const rules = [
-            ['comment', markup && /<!--[\s\S]*?(?:-->|$)/],
-            ['comment', comment],
-            ['string', hash && /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)/],
-            ['string', /"(?:\\[\s\S]|[^"\\\n])*(?:"|$)|'(?:\\[\s\S]|[^'\\\n])*(?:'|$)|`(?:\\[\s\S]|[^`\\])*(?:`|$)/],
-            ['tag', markup && /<\/?[\w:-]+/],
-            ['literal', style && /#[\da-fA-F]{3,8}\b/],
-            ['literal', /\b(?:true|false|null|None|True|False|undefined|NaN|0[xX][\da-fA-F]+|\d+(?:\.\d+)?)\b/],
-            ['word', style ? /[a-zA-Z_$][\w$-]*/ : /[a-zA-Z_$][\w$]*/]
-        ].filter(([, rule]) => rule);
-        const tokens = new RegExp(rules.map(([, rule]) => '(' + rule.source + ')').join('|'), 'g');
-        const fragment = document.createDocumentFragment();
-        let offset = 0;
-        for (const match of source.matchAll(tokens)) {
-            const value = match[0];
-            let kind = rules[match.slice(1).findIndex(part => part !== undefined)][0];
-            if (kind === 'word') {
-                if (keywords.has(sql ? value.toLowerCase() : value)) kind = 'keyword';
-                else if (types.has(value) || /^[A-Z]/.test(value)) kind = 'type';
-                else if (source[match.index + value.length] === '(') kind = 'function';
-                else if (style && source[match.index + value.length] === ':') kind = 'literal';
-                else continue;
-            }
-            const span = document.createElement('span');
-            span.className = kind;
-            span.textContent = value;
-            fragment.append(source.slice(offset, match.index), span);
-            offset = match.index + value.length;
-        }
-        fragment.append(source.slice(offset), '\n');
-        colors.replaceChildren(fragment);
-    }
-
     function paint(filename) {
         if (filename !== undefined) extension = filename.split('.').pop().toLowerCase();
         const source = text.value;
         count = 1;
         for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) count++;
         lines.style.width = 'calc(' + Math.max(2, String(count).length) + 'ch + 26px)';
-        const colored = source.length > 0 && source.length <= 250000 &&
-            /^(js|mjs|cjs|jsx|ts|tsx|pyw?|cs|c|cpp|cc|h|hpp|java|kt|go|rs|swift|php|rb|sh|bash|ps1|jsonc?|ya?ml|toml|sql|s?css|less|html?|xml|svg|vue|svelte|r|pl|ini|dockerfile)$/.test(extension);
-        if (colored) highlight(source);
+        const colored = supportsCodeColors(source, extension);
+        if (colored) {
+            const fragment = document.createDocumentFragment();
+            colorCode(source, extension, (value, kind) => fragment.append(codeToken(value, kind)));
+            fragment.append('\n');
+            colors.replaceChildren(fragment);
+        }
         else colors.replaceChildren();
         text.classList.toggle('colored', colored);
         syncScroll();
@@ -336,4 +292,60 @@ function setupCodeDisplay(text) {
     text.addEventListener('scroll', syncScroll);
     new ResizeObserver(syncScroll).observe(text);
     return paint;
+}
+
+function supportsCodeColors(source, extension) {
+    return source.length > 0 && source.length <= 250000 &&
+        /^(js|mjs|cjs|jsx|ts|tsx|pyw?|cs|c|cpp|cc|h|hpp|java|kt|go|rs|swift|php|rb|sh|bash|ps1|jsonc?|ya?ml|toml|sql|s?css|less|html?|xml|svg|vue|svelte|r|pl|ini|dockerfile)$/.test(extension);
+}
+
+function codeToken(value, kind) {
+    if (!kind) return value;
+    const span = document.createElement('span');
+    span.className = kind;
+    span.textContent = value;
+    return span;
+}
+
+function colorCode(source, extension, emit) {
+    const keywords = new Set(('abstract as async await break case catch class const continue def default ' +
+        'delegate delete do elif else enum except export extends finally for foreach from function if implements ' +
+        'import in instanceof interface internal is lambda let namespace new not of or and override pass private ' +
+        'protected public raise readonly return static struct switch throw try typeof using var while with yield ' +
+        'auto extern final fn func go include match mod mut package pub require self super this trait use virtual ' +
+        'select insert update where join group order by into values create table end then fi done').split(' '));
+    const types = new Set('bool boolean byte char decimal double float int long object short string uint void'.split(' '));
+    const markup = /^(html?|xml|svg|vue|svelte|jsx|tsx)$/.test(extension);
+    const hash = /^(pyw?|rb|sh|bash|ps1|ya?ml|toml|r|pl|php|ini|dockerfile)$/.test(extension);
+    const sql = extension === 'sql';
+    const style = /^(s?css|less)$/.test(extension);
+    const comment = sql ? /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/ :
+        hash ? /#[^\n]*/ : /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/;
+    const rules = [
+        ['comment', markup && /<!--[\s\S]*?(?:-->|$)/],
+        ['comment', comment],
+        ['string', hash && /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)/],
+        ['string', /"(?:\\[\s\S]|[^"\\\n])*(?:"|$)|'(?:\\[\s\S]|[^'\\\n])*(?:'|$)|`(?:\\[\s\S]|[^`\\])*(?:`|$)/],
+        ['tag', markup && /<\/?[\w:-]+/],
+        ['literal', style && /#[\da-fA-F]{3,8}\b/],
+        ['literal', /\b(?:true|false|null|None|True|False|undefined|NaN|0[xX][\da-fA-F]+|\d+(?:\.\d+)?)\b/],
+        ['word', style ? /[a-zA-Z_$][\w$-]*/ : /[a-zA-Z_$][\w$]*/]
+    ].filter(([, rule]) => rule);
+    const tokens = new RegExp(rules.map(([, rule]) => '(' + rule.source + ')').join('|'), 'g');
+    let offset = 0;
+    for (const match of source.matchAll(tokens)) {
+        const value = match[0];
+        let kind = rules[match.slice(1).findIndex(part => part !== undefined)][0];
+        if (kind === 'word') {
+            if (keywords.has(sql ? value.toLowerCase() : value)) kind = 'keyword';
+            else if (types.has(value) || /^[A-Z]/.test(value)) kind = 'type';
+            else if (source[match.index + value.length] === '(') kind = 'function';
+            else if (style && source[match.index + value.length] === ':') kind = 'literal';
+            else continue;
+        }
+        emit(source.slice(offset, match.index));
+        emit(value, kind);
+        offset = match.index + value.length;
+    }
+    emit(source.slice(offset));
 }
