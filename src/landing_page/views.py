@@ -35,17 +35,10 @@ def login_required_to_post(view):
     return wrapper
 
 
-def _is_pending_member(request, project):
-    """Someone added to the project's team, while the project is still awaiting approval."""
-    return (
-        request.user.is_authenticated
-        and not project.is_approved
-        and project.members.filter(user=request.user).exists()
-    )
-
-
 def _can_manage(request, project):
-    return _is_admin(request) or _is_pending_member(request, project)
+    return _is_admin(request) or (
+        request.user.is_authenticated and project.members.filter(user=request.user).exists()
+    )
 
 
 def _is_admin(request):
@@ -218,7 +211,9 @@ def projects(request):
 
     # projects still awaiting approval are shown only to the people added to them
     awaiting = Project.objects.none()
+    member_project_ids = set()
     if request.user.is_authenticated:
+        member_project_ids = set(request.user.project_memberships.values_list('project_id', flat=True))
         awaiting = (
             Project.objects.filter(is_approved=False, members__user=request.user)
             .distinct()
@@ -227,6 +222,7 @@ def projects(request):
 
     return render(request, 'landing_page/projects.html', {
         'awaiting_projects': awaiting,
+        'member_project_ids': member_project_ids,
         'ongoing_projects': approved.filter(status='ongoing'),
         'completed_projects': approved.filter(status='completed'),
         'form': form,
@@ -401,7 +397,6 @@ def project_files(request, project_id=None):
 def edit_project(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
 
-    # admins, or the project's own team while it is still awaiting approval
     if not _can_manage(request, project):
         return redirect('landing_page:projects')
 
@@ -432,7 +427,6 @@ def edit_project(request, project_id):
 def update_project_status(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
 
-    # admins, or the project's own team while it is still awaiting approval
     if not _can_manage(request, project):
         return redirect('landing_page:projects')
 

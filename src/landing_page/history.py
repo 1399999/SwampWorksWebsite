@@ -146,7 +146,7 @@ def available(actor, document, action):
             # Never overwrite someone else's subsequent edit.
             continue
         if model is Project and entry.before and entry.after and actor.role != 'admin':
-            if expected['record']['is_approved'] or not any(
+            if not any(
                 member['user_id'] == actor.pk for member in expected['members']
             ):
                 continue

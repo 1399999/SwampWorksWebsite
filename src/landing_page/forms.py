@@ -49,7 +49,7 @@ class ProjectForm(forms.ModelForm):
 
 
 class ProjectEditForm(ProjectForm):
-    """An admin editing a project: adds status and photo removal; photos are optional."""
+    """Project editors can change status and remove photos. New photos are optional."""
 
     delete_images = forms.ModelMultipleChoiceField(
         queryset=ProjectImage.objects.none(),
