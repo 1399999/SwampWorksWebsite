@@ -1,4 +1,4 @@
-function setupFileEditor({repo, read, save, refresh}) {
+function setupFileEditor({repo, read, save, refresh, preview, inlineUrl}) {
     const dialog = document.getElementById('file-editor');
     const control = name => document.getElementById('editor-' + name);
     const text = control('text');
@@ -8,7 +8,74 @@ function setupFileEditor({repo, read, save, refresh}) {
     const redo = control('redo');
     const close = control('close');
     const discard = control('discard');
+    const tabs = control('tabs');
+    const editTab = control('edit');
+    const previewTab = control('preview');
+    const sourcePanel = control('source');
+    const rendered = control('rendered');
     let session;
+
+    function selectPreview(show) {
+        sourcePanel.hidden = show;
+        rendered.hidden = !show;
+        editTab.setAttribute('aria-selected', String(!show));
+        previewTab.setAttribute('aria-selected', String(show));
+        editTab.tabIndex = show ? -1 : 0;
+        previewTab.tabIndex = show ? 0 : -1;
+        controls();
+    }
+
+    editTab.onclick = () => {
+        selectPreview(false);
+        text.focus();
+    };
+    previewTab.onclick = async () => {
+        const s = session;
+        if (!s?.ready || close.disabled) return;
+        const version = ++s.previewVersion;
+        selectPreview(true);
+        rendered.textContent = 'Rendering Markdown…';
+        try {
+            const result = await preview(text.value);
+            if (session !== s || version !== s.previewVersion || rendered.hidden) return;
+            // The server renders Markdown with raw HTML disabled. Resolve repository
+            // assets before mounting the fragment so they use authenticated URLs.
+            const template = document.createElement('template');
+            template.innerHTML = result.html;
+            const base = 'https://repository.invalid/' + s.path.split('/').map(encodeURIComponent).join('/');
+            for (const node of template.content.querySelectorAll('img, a')) {
+                const attr = node.tagName === 'IMG' ? 'src' : 'href';
+                const raw = node.getAttribute(attr);
+                node.removeAttribute(attr);
+                if (!raw) continue;
+                try {
+                    const url = new URL(raw, base);
+                    if (url.origin === 'https://repository.invalid') {
+                        const local = inlineUrl(decodeURIComponent(url.pathname.slice(1)));
+                        if (local) node.setAttribute(attr, local);
+                    } else if (['https:', 'http:', 'mailto:'].includes(url.protocol)) {
+                        node.setAttribute(attr, url.href);
+                    }
+                } catch { continue; }
+                node.referrerPolicy = 'no-referrer';
+                if (attr === 'href') {
+                    node.target = '_blank';
+                    node.rel = 'noopener noreferrer';
+                }
+            }
+            rendered.replaceChildren(template.content);
+            rendered.scrollTop = 0;
+        } catch (error) {
+            if (session === s && version === s.previewVersion) rendered.textContent = error.message;
+        }
+    };
+    tabs.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        const next = rendered.hidden ? previewTab : editTab;
+        next.click();
+        next.focus();
+    });
 
     function message(value, error = false) {
         status.textContent = value;
@@ -17,8 +84,8 @@ function setupFileEditor({repo, read, save, refresh}) {
     }
 
     function controls() {
-        undo.disabled = text.readOnly || !session.past.length;
-        redo.disabled = text.readOnly || !session.future.length;
+        undo.disabled = text.readOnly || sourcePanel.hidden || !session.past.length;
+        redo.disabled = text.readOnly || sourcePanel.hidden || !session.future.length;
     }
 
     function dirty() {
@@ -80,7 +147,7 @@ function setupFileEditor({repo, read, save, refresh}) {
     });
 
     function step(forward) {
-        if (text.readOnly) return;
+        if (text.readOnly || sourcePanel.hidden) return;
         const change = (forward ? session.future : session.past).pop();
         if (!change) return;
         const {start, removed, inserted} = change;
@@ -113,6 +180,9 @@ function setupFileEditor({repo, read, save, refresh}) {
     function finish() {
         const s = session;
         clearTimeout(s.timer);
+        selectPreview(false);
+        tabs.hidden = true;
+        rendered.replaceChildren();
         session = null;
         text.value = '';
         paint('');
@@ -131,7 +201,7 @@ function setupFileEditor({repo, read, save, refresh}) {
         close.disabled = false;
         if (ok) return finish();
         text.readOnly = false;
-        controls();
+        selectPreview(false);
         text.focus();
     }
     close.onclick = saveAndClose;
@@ -151,7 +221,7 @@ function setupFileEditor({repo, read, save, refresh}) {
 
     return async function openEditor(path, entry) {
         if (session) return;
-        const s = {path, entry, past: [], future: []};
+        const s = {path, entry, past: [], future: [], previewVersion: 0};
         session = s;
         control('path').textContent = repo + '/' + path;
         message('Loading from GitHub…');
@@ -167,6 +237,7 @@ function setupFileEditor({repo, read, save, refresh}) {
             paint(entry.name);
             s.value = s.saved = text.value;
             s.ready = true;
+            tabs.hidden = !/\.(md|markdown)$/i.test(entry.name);
             text.readOnly = false;
             text.focus();
             controls();

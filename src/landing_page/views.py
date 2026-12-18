@@ -8,7 +8,9 @@ from django.core import signing
 from django.core.cache import cache
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
+from django.utils.http import content_disposition_header
+from markdown_it import MarkdownIt
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -246,6 +248,30 @@ def project_detail(request, project_id):
     return render(request, 'landing_page/project_detail.html', {'project': project, 'can_edit': can_edit})
 
 
+INLINE_TYPES = {
+    'png': 'image/png', 'apng': 'image/apng', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg',
+    'jfif': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp', 'avif': 'image/avif',
+    'bmp': 'image/bmp', 'ico': 'image/x-icon', 'svg': 'image/svg+xml', 'pdf': 'application/pdf',
+}
+
+
+def _inline_file(repo_id, files_name, path):
+    mime = INLINE_TYPES.get(path.rpartition('.')[2].lower())
+    if not mime or not repo_id or not github.enabled():
+        raise Http404
+    try:
+        data, _ = github.read_file(repo_id, files_name, path)
+    except github.RepositoryError as exc:
+        return HttpResponse(str(exc), status=400, content_type='text/plain')
+    response = HttpResponse(data, content_type=mime)
+    response['Content-Disposition'] = content_disposition_header(False, path.split('/')[-1])
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    if mime == 'image/svg+xml':
+        response['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    return response
+
+
 def project_files(request, project_id=None):
     if not request.user.is_authenticated:
         return redirect('landing_page:projects')
@@ -264,7 +290,17 @@ def project_files(request, project_id=None):
         files_name = request.session.get(key, '')
         repo_id = request.session.get('repo_' + key)
 
+    if request.method == 'GET' and 'view' in request.GET:
+        return _inline_file(repo_id, files_name, request.GET['view'])
     action = request.POST.get('action')
+    if request.method == 'POST' and action == 'preview-markdown':
+        if not repo_id:
+            raise Http404
+        source = request.FILES.get('file')
+        if source is None or source.size > 10 * 1024 * 1024:
+            return JsonResponse({'error': 'Choose a Markdown file up to 10 MiB.'}, status=400)
+        parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
+        return JsonResponse({'html': parser.render(source.read().decode('utf-8', errors='replace'))})
     if request.method == 'POST' and action in ('list', 'upload', 'cancel', 'read'):
         if not github.enabled() or not repo_id or not files_name:
             return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
@@ -334,6 +370,7 @@ def project_files(request, project_id=None):
         'project_id': project_id,
         'files_name': files_name,
         'sync_enabled': bool(repo_id and github.enabled()),
+        'inline_extensions': list(INLINE_TYPES),
     })
 
 

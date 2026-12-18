@@ -13,6 +13,34 @@ from .models import ClubMeeting, DocumentChange, Project
 @override_settings(GITHUB_ORG='', GITHUB_APP_ID='', GITHUB_INSTALLATION_ID='', GITHUB_PRIVATE_KEY_PATH='')
 class ProjectFilesTests(TestCase):
     @override_settings(GITHUB_ORG='club')
+    @patch('landing_page.github.read_file')
+    def test_inline_files_and_markdown_preview(self, read_file):
+        project = Project.objects.create(files_name='Boat', github_repo_id=123)
+        url = reverse('landing_page:project_files', args=[project.pk])
+        self.client.force_login(get_user_model().objects.create_user(username='editor', role='admin'))
+        self.assertEqual(self.client.get(url, {'view': 'manual.pdf'}).status_code, 302)
+        read_file.assert_not_called()
+        session = self.client.session
+        session['is_admin'] = True
+        session.save()
+        read_file.return_value = (b'\x00\xff', 'abc')
+        for path, mime in [('docs/a #.PDF', 'application/pdf'), ('photo.png', 'image/png'),
+                           ('logo.svg', 'image/svg+xml')]:
+            response = self.client.get(url, {'view': path})
+            read_file.assert_called_with(123, 'Boat', path)
+            self.assertEqual(response.content, b'\x00\xff')
+            self.assertEqual(response['Content-Type'], mime)
+            self.assertTrue(response['Content-Disposition'].startswith('inline'))
+        self.assertIn('sandbox', response['Content-Security-Policy'])
+        self.assertEqual(self.client.get(url, {'view': 'page.html'}).status_code, 404)
+        preview = self.client.post(url, {
+            'action': 'preview-markdown',
+            'file': SimpleUploadedFile('draft.md', b'# Draft\n\n<script>alert(1)</script>'),
+        }).json()['html']
+        self.assertIn('<h1>Draft</h1>', preview)
+        self.assertNotIn('<script>', preview)
+
+    @override_settings(GITHUB_ORG='club')
     @patch('landing_page.github._contents_options', return_value={})
     @patch('landing_page.github.requests')
     def test_editor_reads_nested_text_and_rejects_binary(self, requests, options):

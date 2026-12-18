@@ -201,7 +201,7 @@ def validate_directory(directory):
         raise RepositoryError('Invalid or reserved folder path.')
 
 
-def read_text_file(repo_id, name, path):
+def read_file(repo_id, name, path):
     validate_directory(path)
     if not path or not repo_id or not valid_name(name):
         raise RepositoryError('Invalid repository or file path.')
@@ -213,9 +213,9 @@ def read_text_file(repo_id, name, path):
             raise RepositoryError('Could not open this file. Refresh the folder and try again.')
         item = response.json()
         if not isinstance(item, dict) or item.get('type') != 'file' or item.get('submodule_git_url'):
-            raise RepositoryError('Only regular text files can be edited.')
+            raise RepositoryError('Only regular files can be opened.')
         if item['size'] > 10 * 1024 * 1024:
-            raise RepositoryError('The editor supports files up to 10 MiB.')
+            raise RepositoryError('Files up to 10 MiB can be opened.')
         sha = item['sha']
         # Larger files have metadata only in the Contents response.
         if item.get('encoding') != 'base64':
@@ -225,14 +225,20 @@ def read_text_file(repo_id, name, path):
             item = blob.json()
         if item.get('encoding') != 'base64':
             raise RepositoryError('GitHub did not return the file contents.')
-        text = base64.b64decode(''.join(item['content'].split()), validate=True).decode('utf-8')
+        return base64.b64decode(''.join(item['content'].split()), validate=True), sha
+    except (requests.RequestException, KeyError, ValueError, TypeError):
+        raise RepositoryError('Could not read the file from GitHub.') from None
+
+
+def read_text_file(repo_id, name, path):
+    data, sha = read_file(repo_id, name, path)
+    try:
+        text = data.decode('utf-8')
         if '\x00' in text:
             raise RepositoryError('Binary files cannot be edited as text.')
         return {'text': text, 'sha': sha}
     except UnicodeDecodeError:
         raise RepositoryError('The editor supports UTF-8 text files only.') from None
-    except (requests.RequestException, KeyError, ValueError, TypeError):
-        raise RepositoryError('Could not read the file from GitHub.') from None
 
 
 def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None, directory=''):

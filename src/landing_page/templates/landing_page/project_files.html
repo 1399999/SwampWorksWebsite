@@ -57,7 +57,11 @@
             <button type="button" id="editor-redo" class="btn btn-outline-secondary" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>&#x21B7;</button>
             <button type="button" id="editor-close" class="btn btn-outline-secondary" title="Save and close" aria-label="Save and close">&times;</button>
         </div>
-        <div class="editor-body">
+        <div id="editor-tabs" class="border-bottom px-3 pt-2" role="tablist" aria-label="Markdown" hidden>
+            <button id="editor-edit" type="button" role="tab" aria-controls="editor-source" aria-selected="true">Edit</button>
+            <button id="editor-preview" type="button" role="tab" aria-controls="editor-rendered" aria-selected="false">Preview</button>
+        </div>
+        <div class="editor-body" id="editor-source">
             <div id="editor-lines" aria-hidden="true"></div>
             <div class="editor-source">
                 <pre id="editor-colors" aria-hidden="true"></pre>
@@ -65,6 +69,7 @@
                           autocomplete="off" wrap="off" readonly></textarea>
             </div>
         </div>
+        <article id="editor-rendered" role="tabpanel" aria-labelledby="editor-preview" tabindex="0" hidden></article>
         <div class="border-top d-flex align-items-center gap-2 py-2 px-3 small">
             <span id="editor-status" role="status" class="me-auto"></span>
             <button type="button" id="editor-discard" class="btn btn-sm btn-outline-danger" hidden>Discard changes</button>
@@ -132,6 +137,15 @@
         </svg>
     </template>
     <style>
+        #editor-tabs button { padding:.5rem 1rem; background:none; border:0; border-bottom:3px solid transparent; }
+        #editor-tabs [aria-selected="true"] { border-color:#287249; font-weight:600; }
+        #editor-source[hidden] { display:none; }
+        #editor-rendered { flex:1; overflow:auto; padding:1.5rem max(1rem, (100% - 58rem)/2); overflow-wrap:anywhere; }
+        #editor-rendered :is(h1,h2) { padding-bottom:.35em; border-bottom:1px solid #d0d7de; }
+        #editor-rendered img { max-width:100%; }
+        #editor-rendered pre { background:#f6f8fa; padding:1rem; border-radius:.4rem; }
+        #editor-rendered blockquote { border-left:4px solid #d0d7de; padding-left:1rem; color:#59636e; }
+        #editor-rendered :is(td,th) { border:1px solid #d0d7de; padding:.4rem .8rem; }
         #file-editor[open] { display:flex; flex-direction:column; width:96vw; height:94dvh; max-height:96dvh; }
         #file-editor::backdrop { background:rgb(15 32 25 / 35%); backdrop-filter:blur(7px); }
         body:has(#file-editor[open]) { overflow:hidden; }
@@ -183,6 +197,7 @@
         #file-list td:nth-child(2), #file-list td:nth-child(3) { min-width: 10rem; overflow-wrap: anywhere; }
     </style>
 </main>
+{{ inline_extensions|json_script:"inline-extensions" }}
 <script src="{% static 'landing_page/js/file-editor.js' %}"></script>
 <script>
     const picker = document.getElementById('files');
@@ -426,6 +441,14 @@
         label.prepend(icon.content.cloneNode(true));
     }
 
+    const inlineExtensions = new Set(JSON.parse(document.getElementById('inline-extensions').textContent));
+    function inlineUrl(path) {
+        if (!inlineExtensions.has(path.split('.').pop().toLowerCase())) return null;
+        const url = new URL(location.href);
+        url.searchParams.set('view', path);
+        return url.href;
+    }
+
     function renderFiles(highlight = false) {
         const entries = directories.get(directory);
         search.disabled = recursive.disabled = !entries?.size;
@@ -447,12 +470,20 @@
                 if (file.directory) {
                     row.cells[1].replaceChildren(folderLink(path, name));
                 } else {
-                    const edit = document.createElement('button');
-                    edit.type = 'button';
+                    const url = inlineUrl(path);
+                    const edit = document.createElement(url ? 'a' : 'button');
                     edit.className = 'edit-file';
                     edit.textContent = file.name;
-                    edit.title = 'Edit ' + path;
-                    edit.addEventListener('click', () => openEditor(path, file));
+                    if (url) {
+                        edit.href = url;
+                        edit.target = '_blank';
+                        edit.rel = 'noopener noreferrer';
+                        edit.title = 'Open ' + path + ' in a new tab';
+                    } else {
+                        edit.type = 'button';
+                        edit.title = 'Edit ' + path;
+                        edit.addEventListener('click', () => openEditor(path, file));
+                    }
                     row.cells[1].replaceChildren();
                     if (folder !== directory) row.cells[1].append(folderLink(folder, parentOf(name)), ' / ');
                     row.cells[1].append(edit);
@@ -782,6 +813,8 @@
     });
     const openEditor = setupFileEditor({
         repo,
+        inlineUrl,
+        preview: source => githubRequest('preview-markdown', null, null, '', new File([source], 'preview.md')),
         read: path => githubRequest('read', null, null, '', null, {path}),
         save: (path, file, sha) => githubRequest('upload', null, null, parentOf(path), file, {sha}),
         refresh: () => renderFiles(true)
