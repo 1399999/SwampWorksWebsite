@@ -201,6 +201,40 @@ def validate_directory(directory):
         raise RepositoryError('Invalid or reserved folder path.')
 
 
+def read_text_file(repo_id, name, path):
+    validate_directory(path)
+    if not path or not repo_id or not valid_name(name):
+        raise RepositoryError('Invalid repository or file path.')
+    try:
+        options = _contents_options(repo_id, name, 'read')
+        base = f'https://api.github.com/repos/{settings.GITHUB_ORG}/{name}'
+        response = requests.get(base + '/contents/' + quote(path, safe='/'), **options)
+        if response.status_code != 200:
+            raise RepositoryError('Could not open this file. Refresh the folder and try again.')
+        item = response.json()
+        if not isinstance(item, dict) or item.get('type') != 'file' or item.get('submodule_git_url'):
+            raise RepositoryError('Only regular text files can be edited.')
+        if item['size'] > 10 * 1024 * 1024:
+            raise RepositoryError('The editor supports files up to 10 MiB.')
+        sha = item['sha']
+        # Larger files have metadata only in the Contents response.
+        if item.get('encoding') != 'base64':
+            blob = requests.get(base + '/git/blobs/' + sha, **options)
+            if blob.status_code != 200:
+                raise RepositoryError('Could not download the file contents.')
+            item = blob.json()
+        if item.get('encoding') != 'base64':
+            raise RepositoryError('GitHub did not return the file contents.')
+        text = base64.b64decode(''.join(item['content'].split()), validate=True).decode('utf-8')
+        if '\x00' in text:
+            raise RepositoryError('Binary files cannot be edited as text.')
+        return {'text': text, 'sha': sha}
+    except UnicodeDecodeError:
+        raise RepositoryError('The editor supports UTF-8 text files only.') from None
+    except (requests.RequestException, KeyError, ValueError, TypeError):
+        raise RepositoryError('Could not read the file from GitHub.') from None
+
+
 def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None, directory=''):
     validate_directory(directory)
     prefix = directory + '/' if directory else ''

@@ -15,6 +15,25 @@ class ProjectFilesTests(TestCase):
     @override_settings(GITHUB_ORG='club')
     @patch('landing_page.github._contents_options', return_value={})
     @patch('landing_page.github.requests')
+    def test_editor_reads_nested_text_and_rejects_binary(self, requests, options):
+        from .github import read_text_file, RepositoryError
+
+        requests.RequestException = OSError
+        requests.get.return_value.status_code = 200
+        item = dict(type='file', sha='abc', size=3, encoding='base64', content='YWJj')
+        requests.get.return_value.json.return_value = item
+        self.assertEqual(read_text_file(123, 'Boat', 'src/a #.txt'), {'text': 'abc', 'sha': 'abc'})
+        options.assert_called_once_with(123, 'Boat', 'read')
+        self.assertTrue(requests.get.call_args.args[0].endswith('/contents/src/a%20%23.txt'))
+        item['content'] = 'AAAB'
+        with self.assertRaises(RepositoryError):
+            read_text_file(123, 'Boat', 'binary')
+        with self.assertRaises(RepositoryError):
+            read_text_file(123, 'Boat', '../other')
+
+    @override_settings(GITHUB_ORG='club')
+    @patch('landing_page.github._contents_options', return_value={})
+    @patch('landing_page.github.requests')
     def test_nested_upload_listing_and_cancel(self, requests, options):
         from .github import cancel_saved_upload, sync_files, RepositoryError
 

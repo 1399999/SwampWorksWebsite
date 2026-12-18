@@ -1,4 +1,5 @@
 {% extends 'landing_page/base.html' %}
+{% load static %}
 
 {% block navbar %}{% endblock %}
 {% block footer %}{% endblock %}
@@ -49,6 +50,26 @@
         </button>
     </nav>
     </header>
+    <dialog id="file-editor" class="border-0 rounded-3 shadow-lg p-0" aria-labelledby="editor-path">
+        <div class="d-flex align-items-center gap-2 border-bottom p-2">
+            <h2 id="editor-path" class="h6 m-0 me-auto ps-2 text-break"></h2>
+            <button type="button" id="editor-undo" class="btn btn-outline-secondary" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>&#x21B6;</button>
+            <button type="button" id="editor-redo" class="btn btn-outline-secondary" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>&#x21B7;</button>
+            <button type="button" id="editor-close" class="btn btn-outline-secondary" title="Save and close" aria-label="Save and close">&times;</button>
+        </div>
+        <div class="editor-body">
+            <div id="editor-lines" aria-hidden="true"></div>
+            <div class="editor-source">
+                <pre id="editor-colors" aria-hidden="true"></pre>
+                <textarea id="editor-text" aria-labelledby="editor-path" spellcheck="false" autocapitalize="off"
+                          autocomplete="off" wrap="off" readonly></textarea>
+            </div>
+        </div>
+        <div class="border-top d-flex align-items-center gap-2 py-2 px-3 small">
+            <span id="editor-status" role="status" class="me-auto"></span>
+            <button type="button" id="editor-discard" class="btn btn-sm btn-outline-danger" hidden>Discard changes</button>
+        </div>
+    </dialog>
     <dialog id="create-dialog" class="border-0 rounded-4 shadow p-4" style="width:min(28rem,92vw)" aria-labelledby="create-title">
         <form id="create-form">
             <h2 class="h5" id="create-title"></h2>
@@ -111,6 +132,37 @@
         </svg>
     </template>
     <style>
+        #file-editor[open] { display:flex; flex-direction:column; width:96vw; height:94dvh; max-height:96dvh; }
+        #file-editor::backdrop { background:rgb(15 32 25 / 35%); backdrop-filter:blur(7px); }
+        body:has(#file-editor[open]) { overflow:hidden; }
+        .editor-body { display:flex; flex:1; min-height:0; background:#fff; color:#1f2328; }
+        .editor-source { position:relative; min-width:0; flex:1; }
+        #editor-lines, #editor-text, #editor-colors {
+            font:14px/22px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+            font-variant-ligatures:none; white-space:pre; tab-size:4; margin:0; padding:12px 16px;
+        }
+        #editor-lines { flex:none; overflow:hidden; text-align:right; color:#656d76; background:#f6f8fa;
+            border-right:1px solid #d0d7de; user-select:none; padding-inline:12px; min-width:5ch; }
+        #editor-text, #editor-colors { position:absolute; inset:0; width:100%; height:100%; border:0; }
+        #editor-colors { pointer-events:none; overflow:hidden; color:inherit; }
+        #editor-text { resize:none; overflow:auto; background:transparent; color:inherit; caret-color:#1f2328; }
+        #editor-text.colored { color:transparent; }
+        #editor-text::selection { background:rgb(84 174 255 / 35%); }
+        #editor-colors .keyword { color:#cf222e; }
+        #editor-colors .string { color:#0a3069; }
+        #editor-colors .literal { color:#0550ae; }
+        #editor-colors .comment { color:#6e7781; }
+        #editor-colors .function { color:#8250df; }
+        #editor-colors .tag { color:#116329; }
+        #editor-colors .type { color:#953800; }
+        @media (forced-colors:active) {
+            #editor-colors { display:none; }
+            #editor-text.colored { color:CanvasText; }
+        }
+        #editor-text:focus { outline:2px solid #85ba99; outline-offset:-2px; }
+        #file-editor .btn-outline-secondary { font-size:1.4rem; line-height:1; min-width:2.5rem; }
+        .edit-file { border:0; background:none; color:inherit; padding:0; text-align:left; overflow-wrap:anywhere; }
+        .edit-file:hover { text-decoration:underline; }
         .entry-icon { width:1.15rem; height:1.15rem; margin-right:.5rem; vertical-align:-.2em; color:#64748b; }
         .folder-row > td { background-color:#f1faf3; }
         .folder-row .entry-icon { color:#277348; }
@@ -131,6 +183,7 @@
         #file-list td:nth-child(2), #file-list td:nth-child(3) { min-width: 10rem; overflow-wrap: anywhere; }
     </style>
 </main>
+<script src="{% static 'landing_page/js/file-editor.js' %}"></script>
 <script>
     const picker = document.getElementById('files');
     const list = document.getElementById('file-list');
@@ -162,8 +215,9 @@
         return body;
     }
 
-    async function githubRequest(action, id, receipt, folder = '', file = null) {
+    async function githubRequest(action, id, receipt, folder = '', file = null, extra = {}) {
         const body = requestBody(action, id);
+        for (const [key, value] of Object.entries(extra)) body.append(key, value);
         if (file) body.append('file', file);
         if (folder) body.append('directory', folder);
         if (receipt) body.append('receipt', receipt);
@@ -392,8 +446,16 @@
                 row.cells[0].firstChild.checked = checked.has(name);
                 if (file.directory) {
                     row.cells[1].replaceChildren(folderLink(path, name));
-                } else if (folder !== directory) {
-                    row.cells[1].replaceChildren(folderLink(folder, parentOf(name)), ' / ', file.name);
+                } else {
+                    const edit = document.createElement('button');
+                    edit.type = 'button';
+                    edit.className = 'edit-file';
+                    edit.textContent = file.name;
+                    edit.title = 'Edit ' + path;
+                    edit.addEventListener('click', () => openEditor(path, file));
+                    row.cells[1].replaceChildren();
+                    if (folder !== directory) row.cells[1].append(folderLink(folder, parentOf(name)), ' / ');
+                    row.cells[1].append(edit);
                 }
                 decorateEntry(row, row.cells[1], file.directory);
                 if (highlight && file.fresh) row.classList.add('uploaded');
@@ -717,6 +779,12 @@
             event.preventDefault();
             event.returnValue = true;
         }
+    });
+    const openEditor = setupFileEditor({
+        repo,
+        read: path => githubRequest('read', null, null, '', null, {path}),
+        save: (path, file, sha) => githubRequest('upload', null, null, parentOf(path), file, {sha}),
+        refresh: () => renderFiles(true)
     });
     if (syncEnabled) openDirectory();
     else updateBackButton();

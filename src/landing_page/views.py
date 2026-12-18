@@ -265,11 +265,13 @@ def project_files(request, project_id=None):
         repo_id = request.session.get('repo_' + key)
 
     action = request.POST.get('action')
-    if request.method == 'POST' and action in ('list', 'upload', 'cancel'):
+    if request.method == 'POST' and action in ('list', 'upload', 'cancel', 'read'):
         if not github.enabled() or not repo_id or not files_name:
             return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
         try:
             directory = request.POST.get('directory', '')
+            if action == 'read':
+                return JsonResponse(github.read_text_file(repo_id, files_name, request.POST.get('path', '')))
             if action == 'list':
                 return JsonResponse({'files': github.sync_files(repo_id, files_name, directory=directory)})
             upload_id = request.POST.get('upload_id', '')
