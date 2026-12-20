@@ -1,0 +1,203 @@
+<section class="mt-5 pt-4 border-top" aria-labelledby="testing-heading">
+    <h2 id="testing-heading" class="h3 mb-3">Testing</h2>
+    <div class="d-flex flex-wrap align-items-center gap-3 mb-4">
+        <button type="button" class="btn btn-primary" disabled>Test all</button>
+        <span class="small text-secondary">Automated testing is not enabled yet.</span>
+    </div>
+    <div class="row row-cols-1 row-cols-lg-2 g-4">
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Navigation and layout" disabled>Test</button>
+                <h3 class="h5 mb-0">Navigation and layout</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Home and About Us pages, project links and idea shortcuts</li>
+                <li>Responsive navigation, active links and mobile menu</li>
+                <li>Project dropdown grouping, title order and empty state</li>
+                <li>Signed-in and guest navigation, display names and logout confirmation</li>
+                <li>Admin approval badge, zero count and 99+ limit</li>
+                <li>Footer links, officer contacts and separate file manager layout</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Meetings and calendar" disabled>Test</button>
+                <h3 class="h5 mb-0">Meetings and calendar</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Next meeting, upcoming list, chronological order and empty states</li>
+                <li>Sunday-first calendar, today highlight and multiple meetings per day</li>
+                <li>Month and year navigation, browser history and page reload fallback</li>
+                <li>Admin-only meeting creation, optional fields and deletion</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Accounts and administration" disabled>Test</button>
+                <h3 class="h5 mb-0">Accounts and administration</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Registration fields, duplicate usernames and password validation</li>
+                <li>Automatic sign-in after registration and invalid login feedback</li>
+                <li>Dashboard access, signed-in redirects and logout</li>
+                <li>Admin passkey validation, persistent roles and session updates</li>
+                <li>Admin-only dashboard, user list and account creation</li>
+                <li>Promotion confirmation email, recipient, delivery failure and 48-hour expiry</li>
+                <li>Single-use promotion links and requester permission checks</li>
+                <li>Demotion confirmation and cancellation of pending promotions</li>
+                <li>Self-demotion and self-deletion prevention</li>
+                <li>Account archiving, deactivation, restoration and expiry</li>
+                <li>Django admin registrations, project filters and related records</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Projects and teams" disabled>Test</button>
+                <h3 class="h5 mb-0">Projects and teams</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Public ongoing and completed listings, cards and detail links</li>
+                <li>Technology badges, team details and photo carousel controls</li>
+                <li>Signed-in submissions, required photo and optional repository</li>
+                <li>Team search, keyboard selection and duplicate display names</li>
+                <li>Expandable team rows, blank rows and member removal</li>
+                <li>Duplicate member prevention and single-leader rule</li>
+                <li>Submission errors, success message and pending status</li>
+                <li>Admin review email, review link and delivery failure handling</li>
+                <li>Pending project visibility for linked members and admins</li>
+                <li>Approval, publication, reviewer and approval timestamp</li>
+                <li>Rejection and project deletion confirmations</li>
+                <li>Member and admin edits to details, photos, team and status</li>
+                <li>Access before and after approval, including revoked membership</li>
+                <li>File controls on linked and unlinked projects</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Ideas and contacts" disabled>Test</button>
+                <h3 class="h5 mb-0">Ideas and contacts</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Public ideas ordered newest first, with preserved line breaks</li>
+                <li>Signed-in idea submission and immediate publication</li>
+                <li>Idea notification emails and admin deletion confirmation</li>
+                <li>Public contact details and email links</li>
+                <li>Admin-only contact creation, editing and removal</li>
+                <li>President and vice president footer synchronization</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Website undo and redo" disabled>Test</button>
+                <h3 class="h5 mb-0">Website undo and redo</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Per-user history, button availability and expiry</li>
+                <li>Ctrl+Z and Ctrl+Y within the current page</li>
+                <li>Cross-page shortcuts, navigation and change highlighting</li>
+                <li>Keyboard shortcuts inside form fields</li>
+                <li>Meeting, idea and contact changes</li>
+                <li>Project submissions, edits, moderation, photos and team changes</li>
+                <li>Account creation, deletion and role changes</li>
+                <li>One-day expiry, redo clearing and unchanged saves</li>
+                <li>Stale records, permissions and missing related accounts</li>
+                <li>Email confirmation when restoring admin privileges</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test GitHub repositories and drafts" disabled>Test</button>
+                <h3 class="h5 mb-0">GitHub repositories and drafts</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Separate file tab, signed draft IDs and session isolation</li>
+                <li>Suggested names, validation, revision and permanent confirmation</li>
+                <li>Private repository creation and initialization</li>
+                <li>Repository identity retained on project submission and title changes</li>
+                <li>Existing repository attachment restrictions and repository retention</li>
+                <li>GitHub App account checks, scoped permissions and throttling</li>
+                <li>Duplicate creation protection and GitHub error messages</li>
+                <li>Draft, member and admin file access and disconnected states</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test File browsing and search" disabled>Test</button>
+                <h3 class="h5 mb-0">File browsing and search</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>File table, icons, folder tint and action alignment</li>
+                <li>Commit dates, caching, missing dates and refresh</li>
+                <li>Three-way sorting by name, type, date and size</li>
+                <li>Folder URLs, breadcrumbs and browser navigation during uploads</li>
+                <li>Back button history, close warning and original form preservation</li>
+                <li>Multiple selection, select all and partial selection</li>
+                <li>Local and recursive search, paths and duplicate filenames</li>
+                <li>Clear button, Escape, empty folders and partial search failures</li>
+                <li>Context menu actions, keyboard navigation and dismissal</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Uploads and file operations" disabled>Test</button>
+                <h3 class="h5 mb-0">Uploads and file operations</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>New files, folder placeholders, naming conflicts and reserved paths</li>
+                <li>Multi-file and folder uploads, nested paths and folder conflicts</li>
+                <li>Sequential commits, 10 MiB limit and overwrite confirmation</li>
+                <li>Individual and aggregate progress, byte counts and pending rows</li>
+                <li>Stable progress layout, automatic scrolling and completion highlight</li>
+                <li>Queued cancellation, saved file rollback and conflict handling</li>
+                <li>Leaving during uploads, completion totals and error reporting</li>
+                <li>Single downloads, folder ZIPs and overlapping selections</li>
+                <li>File and folder renaming and multi-selection restrictions</li>
+                <li>File history action and disabled folder history button</li>
+                <li>Confirmed single and bulk deletion, folder contents and stale versions</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Editor and previews" disabled>Test</button>
+                <h3 class="h5 mb-0">Editor and previews</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Editor dialog, file path, backdrop and UTF-8 validation</li>
+                <li>Line numbers, scrolling, syntax colors and large-file fallback</li>
+                <li>Autosave timing, manual save and overlapping edits</li>
+                <li>Line endings, byte order marks and GitHub version conflicts</li>
+                <li>Editor undo, redo, keyboard shortcuts and history reset</li>
+                <li>Save on close, retry, discard and unsaved-change warning</li>
+                <li>Markdown tabs, draft rendering, tables, links and HTML escaping</li>
+                <li>Image previews, access controls and SVG sandboxing</li>
+                <li>Inline PDF responses and new-tab navigation</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test GitHub version history" disabled>Test</button>
+                <h3 class="h5 mb-0">GitHub version history</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Commit timestamps, Current tab position and keyboard navigation</li>
+                <li>Pagination, failed requests, retry and current-file fallback</li>
+                <li>Read-only highlighted revisions and binary file information</li>
+                <li>Full-file comparisons against Current, line numbers and change counts</li>
+                <li>Restore confirmation, new commits and identical or stale versions</li>
+            </ul>
+        </div>
+        <div class="col">
+            <div class="d-flex align-items-center gap-2 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" aria-label="Test Operation and maintenance" disabled>Test</button>
+                <h3 class="h5 mb-0">Operation and maintenance</h3>
+            </div>
+            <ul class="mb-0 ps-3">
+                <li>Development and deployment database configuration</li>
+                <li>Local media and S3 media and static storage</li>
+                <li>SMTP, TLS and notification routing</li>
+                <li>Expired history and archived account cleanup</li>
+                <li>Django project rename command in an isolated workspace</li>
+            </ul>
+        </div>
+    </div>
+</section>
