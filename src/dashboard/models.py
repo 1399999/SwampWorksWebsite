@@ -1,3 +1,7 @@
 from django.db import models
 
-# Create your models here.
+
+class TestReport(models.Model):
+    section = models.CharField(max_length=32, primary_key=True)
+    finished = models.DateTimeField()
+    results = models.JSONField()

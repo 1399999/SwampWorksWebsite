@@ -17,6 +17,8 @@ from accounts.models import User, ADMIN_TOKEN_LIFETIME
 from accounts.forms import CustomUserCreationForm
 from landing_page.history import available, change
 from landing_page.models import Project
+from .checklist import SECTIONS
+from .testing import reports
 
 # Create your views here.
 def index(request):
@@ -46,6 +48,8 @@ def admin_index(request):
     return render(request, 'dashboard/admin.html', {
         'users': User.objects.filter(delete_after__isnull=True).order_by('username'),
         'form': form,
+        'testing_sections': SECTIONS,
+        'testing_reports': reports(),
         'pending_projects': Project.objects.filter(is_approved=False).prefetch_related('images', 'members'),
     })
 

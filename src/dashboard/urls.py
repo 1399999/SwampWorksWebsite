@@ -1,3 +1,4 @@
+from .testing import run_checks
 from django.urls import path, include
 from . import views
 
@@ -5,6 +6,7 @@ app_name = 'dashboard'
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('admin/testing/', run_checks, name='run_checks'),
     path('admin/', views.admin_index, name='admin'),
     path('admin/delete/<int:user_id>/', views.admin_delete_user, name='admin_delete_user'),
     path('admin/users/<int:user_id>/request-admin/', views.request_admin_role, name='request_admin_role'),
