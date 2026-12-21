@@ -6,7 +6,7 @@ from threading import Event, Timer
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -21,6 +21,42 @@ class AdminTestingTests(TestCase):
         self.url = reverse('dashboard:run_checks')
         self.admin = User.objects.create_user(username='reviewer', role='admin')
         self.client.force_login(self.admin)
+
+    @override_settings(CONSOLE_PASSKEY='console-key', ADMIN_PASSKEY='admin-key')
+    def test_console_access_and_launch(self):
+        url = reverse('dashboard:admin_console')
+        html = self.client.get(reverse('dashboard:admin')).content.decode()
+        self.assertIn(f'href="{url}"', html)
+        self.assertLess(html.index('target="_blank" rel="noopener">Launch console'), html.index('>Test all'))
+        login = self.client.get(url)
+        self.assertContains(login, 'Console passkey')
+        self.assertNotContains(login, 'console-sections')
+        for key in ('', 'wrong', 'admin-key'):
+            denied = self.client.post(url, {'passkey': key})
+            self.assertContains(denied, 'Incorrect console passkey')
+            self.assertNotContains(denied, 'console-sections')
+        page = self.client.post(url, {'passkey': 'console-key'})
+        self.assertIn('no-store', page['Cache-Control'])
+        self.assertNotContains(page, 'console-key')
+        self.assertNotContains(self.client.get(url), 'console-sections')
+        self.assertContains(page, '1399999/SwampWorksWebsite Main Commit 66')
+        self.assertContains(page, 'reviewer@swampworks')
+        self.assertContains(page, 'id="console-sections"')
+        sections = page.context['sections']
+        self.assertEqual([item['key'] for item in sections], list(SECTIONS))
+        self.assertEqual(sum(item['count'] for item in sections), 98)
+        self.client.force_login(User.objects.create_user(username='visitor'))
+        self.assertRedirects(self.client.get(url), reverse('accounts:admin_login'), fetch_redirect_response=False)
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 302)
+
+    def test_console_requires_distinct_configured_key(self):
+        url = reverse('dashboard:admin_console')
+        for key in ('', 'admin-key'):
+            with self.settings(CONSOLE_PASSKEY=key, ADMIN_PASSKEY='admin-key'):
+                page = self.client.post(url, {'passkey': key})
+                self.assertContains(page, 'Set CONSOLE_PASSKEY')
+                self.assertNotContains(page, 'console-sections')
 
     @patch('dashboard.testing.execute_checks')
     def test_access(self, worker):

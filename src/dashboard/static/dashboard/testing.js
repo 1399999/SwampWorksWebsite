@@ -211,12 +211,18 @@
         setNavigationOnly(true);
         display(saved);
         updateProgress(run, info.count || 0);
+        footer.dispatchEvent(new CustomEvent('checks-start', {detail:info}));
         return run;
     }
 
     function applyPartial(run, partial) {
         for (const [key, results] of Object.entries(partial)) {
-            Object.assign(run.results[key] ??= {}, results);
+            const previous = run.results[key] ??= {};
+            for (const [name, value] of Object.entries(results)) {
+                if (previous[name] === value) continue;
+                previous[name] = value;
+                footer.dispatchEvent(new CustomEvent('check-result', {detail:{key, name, value}}));
+            }
             const group = panel?.querySelector('[data-section="' + key + '"]');
             for (const row of group?.querySelectorAll('li') || []) {
                 const name = row.lastElementChild.textContent;
@@ -239,6 +245,12 @@
         let color;
         if (data.reports) {
             saved = data.reports;
+            // Some checks, including unavailable browser tests, only appear at completion.
+            const final = {};
+            for (const [key, report] of Object.entries(saved)) {
+                if (run.section === 'all' || key === run.section) final[key] = report.results;
+            }
+            applyPartial(run, final);
             const selectedReports = run.section === 'all' ? Object.values(saved) : [saved[run.section]];
             const values = selectedReports.flatMap(report => Object.values(report.results));
             const passed = values.filter(v => v === true).length;
@@ -255,6 +267,7 @@
         }
         if (status) status.textContent = label.textContent;
         display(saved);
+        footer.dispatchEvent(new CustomEvent('checks-end', {detail:label.textContent}));
         animation = footer.animate([
             {backgroundColor:getComputedStyle(footer).backgroundColor, opacity:1},
             {backgroundColor:color, opacity:1, offset:0.5},
@@ -288,7 +301,12 @@
     cancelButton.addEventListener('click', cancel);
 
     function current() {
-        const info = JSON.parse(localStorage.getItem(storageKey));
+        let info;
+        try {
+            info = JSON.parse(localStorage.getItem(storageKey));
+        } catch {
+            return null;
+        }
         return info && Date.now() - info.started < 120000 ? info : null;
     }
 
@@ -342,13 +360,24 @@
         if (activeRun || !selected) return;
         const section = selected.dataset.check;
         const total = (section === 'all' ? panel : selected.closest('[data-section]')).querySelectorAll('li').length;
+        modal.hide();
+        start(section, total);
+    });
+
+    footer.startChecks = start;
+
+    function start(section, total) {
+        if (activeRun) throw new Error('Tests are already running.');
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
             byte => byte.toString(16).padStart(2, '0')).join('');
         const info = {section, id, total, started:Date.now()};
-        localStorage.setItem(storageKey, JSON.stringify(info));
-        modal.hide();
+        try {
+            localStorage.setItem(storageKey, JSON.stringify(info));
+        } catch {
+            // Storage is optional. The server also tracks active runs.
+        }
         launch(begin(info));
-    });
+    }
 
     function resume() {
         const info = current();

@@ -12,6 +12,9 @@ from django.core.mail import send_mail
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 
 from accounts.models import User, ADMIN_TOKEN_LIFETIME
 from accounts.forms import CustomUserCreationForm
@@ -28,6 +31,32 @@ def index(request):
         return redirect('accounts:login')
 
     return render(request, 'dashboard/index.html')
+
+@never_cache
+@sensitive_post_parameters('passkey')
+@login_required
+def admin_console(request):
+    if not request.session.get('is_admin'):
+        return redirect('accounts:admin_login')
+    key = settings.CONSOLE_PASSKEY
+    configured = bool(key.strip()) and not constant_time_compare(key, settings.ADMIN_PASSKEY or '')
+    message = ''
+    if not configured:
+        message = 'Set CONSOLE_PASSKEY to a separate key before opening the console.'
+    elif request.method == 'POST':
+        if constant_time_compare(request.POST.get('passkey', ''), key):
+            return render_console(request)
+        message = 'Incorrect console passkey.'
+    return render(request, 'dashboard/console_login.html', {
+        'configured': configured, 'message': message,
+    })
+
+
+def render_console(request):
+    sections = [{'key': key, 'title': title, 'count': len(rows)}
+                for key, (title, rows) in SECTIONS.items()]
+    return render(request, 'dashboard/console.html', {'version': 66, 'sections': sections})
+
 
 @login_required
 def admin_index(request):
