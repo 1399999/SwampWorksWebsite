@@ -1,8 +1,12 @@
 import json
+import tempfile
+import time
+from pathlib import Path
+from threading import Event, Timer
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -18,7 +22,7 @@ class AdminTestingTests(TestCase):
         self.admin = User.objects.create_user(username='reviewer', role='admin')
         self.client.force_login(self.admin)
 
-    @patch('dashboard.testing.subprocess.run')
+    @patch('dashboard.testing.execute_checks')
     def test_access(self, worker):
         self.assertEqual(self.client.get(self.url).status_code, 405)
         self.assertEqual(self.client.post(self.url, {'section': 'other'}).status_code, 400)
@@ -28,25 +32,32 @@ class AdminTestingTests(TestCase):
         self.assertEqual(self.client.post(self.url, {'section': 'all'}).status_code, 302)
         worker.assert_not_called()
 
-    @patch('dashboard.testing.subprocess.run')
+    @patch('dashboard.testing.execute_checks')
     def test_sections(self, worker):
         outcomes = {name: True for _, rows in SECTIONS.values()
                     for _, spec in rows for name in spec.split('+')}
         outcomes.update(home=False, ui_table=None)
-        worker.return_value.stdout = json.dumps(outcomes)
+        def run(section, marker):
+            yield 'home', outcomes['home']
+            return outcomes
+
+        worker.side_effect = run
         response = self.client.post(self.url, {'section': 'all'}).json()
         self.assertEqual(set(response), set(SECTIONS))
         self.assertEqual(sum(len(group['results']) for group in response.values()), 98)
         self.assertIsNone(response['browsing']['results'][SECTIONS['browsing'][1][0][0]])
         label = SECTIONS['navigation'][1][0][0]
         self.assertFalse(response['navigation']['results'][label])
-        worker.return_value.stdout = json.dumps(dict(outcomes, home=True))
+        outcomes['home'] = True
         updated = self.client.post(self.url, {'section': 'navigation'}).json()
         self.assertTrue(updated['navigation']['results'][label])
         self.assertEqual(updated['calendar']['finished'], response['calendar']['finished'])
         page = self.client.get(reverse('dashboard:admin'))
         self.assertContains(page, 'data-check=', count=13)
         self.assertContains(page, 'testing-reports')
+        self.assertContains(page, 'Debugging</h2>')
+        self.assertContains(page, 'These tests may take a long time')
+        self.assertContains(page, 'id="test-confirmation"', count=1)
 
     def test_expiry_keeps_timestamp(self):
         now = timezone.now()
@@ -64,3 +75,125 @@ class AdminTestingTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(all(response.json()['accounts']['results'].values()))
         self.assertEqual(list(User.objects.values()), users)
+
+    @patch('dashboard.testing.execute_checks')
+    def test_cancel_wins_before_report_save(self, worker):
+        previous = TestReport.objects.create(section='navigation', finished=timezone.now(),
+                                             results={'previous': False})
+        data = {'section': 'navigation', 'run_id': 'a'*32}
+
+        def cancel(section, marker):
+            yield 'home', True
+            self.assertTrue(marker.exists())
+            wrong = dict(data, action='cancel', run_id='b'*32)
+            self.assertEqual(self.client.post(self.url, wrong).status_code, 409)
+            self.assertTrue(marker.exists())
+            response = self.client.post(self.url, dict(data, action='cancel'))
+            self.assertTrue(response.json()['cancelling'])
+            self.assertFalse(marker.exists())
+            return {}
+
+        worker.side_effect = cancel
+        self.assertEqual(self.client.post(self.url, data).json(), {'cancelled': True})
+        current = TestReport.objects.get()
+        self.assertEqual(current.finished, previous.finished)
+        self.assertEqual(current.results, previous.results)
+
+    def test_cancel_stops_worker(self):
+        from .testing import execute_checks
+        with tempfile.TemporaryDirectory() as root:
+            marker = Path(root) / 'running'
+            marker.touch()
+            timer = Timer(0.1, marker.unlink)
+            timer.start()
+            try:
+                self.assertEqual(list(execute_checks('all', marker)), [])
+            finally:
+                timer.join()
+
+    def test_live_results_before_report_is_saved(self):
+        response = self.client.post(self.url, {'section': 'accounts'},
+                                    HTTP_ACCEPT='application/x-ndjson')
+        events = (json.loads(line) for line in response.streaming_content)
+        first = next(events)
+        self.assertEqual(first['section'], 'accounts')
+        self.assertEqual(len(first['results']), 1)
+        self.assertFalse(TestReport.objects.exists())
+        remaining = list(events)
+        self.assertGreater(len(remaining), 1)
+        self.assertEqual(remaining[-1]['reports']['accounts']['results'], TestReport.objects.get().results)
+
+    def test_multi_probe_rows_wait_for_success_and_fail_early(self):
+        from .testing import row_results
+        rows = [('feature', 'first+second')]
+        self.assertEqual(row_results(rows, {'first': True}), {})
+        self.assertEqual(row_results(rows, {'first': False}), {'feature': False})
+        self.assertEqual(row_results(rows, {'first': True, 'second': True}), {'feature': True})
+
+    def test_footer_on_admin_and_public_pages_for_admin_only(self):
+        for name in ('dashboard:admin', 'landing_page:index', 'landing_page:projects'):
+            page = self.client.get(reverse(name))
+            self.assertContains(page, 'id="test-progress"', count=1)
+            self.assertContains(page, 'dashboard/testing.js', count=1)
+        self.client.logout()
+        self.assertNotContains(self.client.get(reverse('landing_page:index')), 'id="test-progress"')
+
+    @patch('dashboard.testing.execute_checks')
+    def test_leave_admin_and_cancel_from_another_page(self, worker):
+        release = Event()
+
+        def checks(section, marker):
+            yield 'home', True
+            release.wait(5)
+            return None
+
+        worker.side_effect = checks
+        run = {'section': 'navigation', 'run_id': 'd'*32}
+        response = self.client.post(self.url, dict(run, action='launch'))
+        try:
+            first = json.loads(next(iter(response.streaming_content)))
+            response.close()
+            page = self.client.get(reverse('landing_page:index'))
+            self.assertContains(page, 'id="active-test"')
+            self.assertContains(page, run['run_id'])
+            self.assertEqual(self.client.post(reverse('landing_page:ideas'),
+                                              {'description': 'Locked'}).status_code, 423)
+            self.assertEqual(self.client.get(reverse('accounts:logout')).status_code, 423)
+            snapshot = self.client.post(self.url, dict(run, action='progress')).json()
+            self.assertEqual(snapshot['partial']['navigation'], first['results'])
+            self.assertTrue(self.client.post(self.url, dict(run, action='cancel')).json()['cancelling'])
+        finally:
+            release.set()
+        for _ in range(50):
+            state = self.client.post(self.url, dict(run, action='progress')).json()
+            if state.get('cancelled'):
+                break
+            time.sleep(0.02)
+        self.assertTrue(state.get('cancelled'))
+        self.assertFalse(TestReport.objects.exists())
+
+        self.assertEqual(self.client.post(reverse('landing_page:ideas'),
+                                          {'description': 'Unlocked'}).status_code, 302)
+
+    def test_navigation_only_during_run(self):
+        from django.core.cache import cache
+        from landing_page.models import Project, Idea
+        from .middleware import RUN_LOCK
+
+        other = Client()
+        other.force_login(User.objects.create_user(username='another'))
+        project = Project.objects.create(title='Boat', files_name='Boat', github_repo_id=1)
+        files = reverse('landing_page:project_files', args=[project.pk])
+        cache.set(RUN_LOCK, {'user': self.admin.pk}, timeout=30)
+        self.addCleanup(cache.delete, RUN_LOCK)
+        for name in ('dashboard:admin', 'landing_page:index', 'landing_page:projects'):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+        for action in ('upload', 'delete', 'download', 'rename', 'restore', 'read'):
+            self.assertEqual(self.client.post(files, {'action': action}).status_code, 423)
+        self.assertEqual(self.client.get(files, {'view':'a.pdf'}).status_code, 423)
+        with patch('landing_page.github.enabled', return_value=True), \
+                patch('landing_page.github.sync_files', return_value=[]):
+            self.assertEqual(self.client.post(files, {'action':'list'}).status_code, 200)
+        self.assertEqual(self.client.post(self.url, {'section': 'all'}).status_code, 423)
+        self.assertEqual(other.post(reverse('landing_page:ideas'), {'description':'Other'}).status_code, 302)
+        self.assertTrue(Idea.objects.filter(description='Other').exists())

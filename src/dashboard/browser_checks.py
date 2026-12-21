@@ -17,7 +17,7 @@ from django.test import RequestFactory
 from landing_page.views import INLINE_TYPES
 
 
-def browser_checks(root, names):
+def browser_checks(root, names, progress):
     unavailable = dict.fromkeys(names, None)
     candidates = [os.getenv('TEST_BROWSER'), 'chromium', 'chromium-browser', 'google-chrome',
                   'chrome', r'C:\Program Files\Google\Chrome\Application\chrome.exe',
@@ -32,11 +32,11 @@ def browser_checks(root, names):
                             request=RequestFactory().get('/'))
     scripts = settings.BASE_DIR/'landing_page/static/landing_page/js'
     page = re.sub(r'<script[^>]+src="[^"]+"[^>]*></script>', '', page)
-    policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">"""
+    policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">"""
     page = page.replace('<head>', '<head>' + policy)
     def script(source):
         return '<script>' + source + '</script>'
-    prelude = script('window.fetch = async () => Response.json({files:[]});')
+    prelude = script('window.sendProgress = window.fetch.bind(window, location.href); window.fetch = async () => Response.json({files:[]});')
     for name in ['file-editor', 'version-history']:
         prelude += script((scripts/(name+'.js')).read_text(encoding='utf8'))
     page = page.replace('<script>', prelude + '<script>', 1)
@@ -60,6 +60,24 @@ def browser_checks(root, names):
             self.send_header('Content-Length', str(len(html)))
             self.end_headers()
             self.wfile.write(html)
+
+        def do_POST(self):
+            if self.path != path:
+                self.send_error(404)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 256:
+                    raise ValueError
+                name, passed = json.loads(self.rfile.read(length))
+                if name not in names or not isinstance(passed, bool):
+                    raise ValueError
+            except (ValueError, TypeError):
+                self.send_error(400)
+                return
+            progress(name, passed)
+            self.send_response(204)
+            self.end_headers()
 
         def log_message(self, *args):
             pass

@@ -83,7 +83,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-dark" data-bs-dismiss="modal">Cancel</button>
-                <a href="{% url 'accounts:logout' %}" class="btn btn-primary">Yes, log out</a>
+                <a data-test-action href="{% url 'accounts:logout' %}" class="btn btn-primary">Yes, log out</a>
             </div>
         </div>
     </div>

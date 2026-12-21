@@ -45,13 +45,13 @@ def configure(root):
     call_command('flush', verbosity=0, interactive=False)
 
 
-def run(section, root):
+def run(section, root, progress):
     from landing_page import tests
     from . import probes
     from .browser_checks import browser_checks
 
-    names = {name for key, (_, rows) in SECTIONS.items() if section in ('all', key)
-             for _, spec in rows for name in spec.split('+')}
+    names = list(dict.fromkeys(name for key, (_, rows) in SECTIONS.items() if section in ('all', key)
+             for _, spec in rows for name in spec.split('+')))
     cases = {}
     for module in (tests, probes):
         for _, cls in inspect.getmembers(module, inspect.isclass):
@@ -60,20 +60,28 @@ def run(section, root):
                     cases[method[5:]] = cls(method)
     outcomes = {}
     browser = {name for name in names if name.startswith('ui_')}
-    for name in sorted(names - browser):
+    for name in names:
+        if name in browser:
+            continue
         result = unittest.TestResult()
         unittest.TestSuite([cases[name]]).run(result)
         outcomes[name] = result.wasSuccessful() and result.testsRun == 1 and not result.skipped
+        progress(name, outcomes[name])
         for case, reason in result.errors + result.failures:
             print(case, reason, file=sys.stderr)
     if browser:
-        outcomes.update(browser_checks(root, browser))
+        outcomes.update(browser_checks(root, browser, progress))
     return outcomes
+
+
+def progress(name, result):
+    if len(sys.argv) > 2:
+        print(json.dumps([name, result]), file=sys.__stdout__, flush=True)
 
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp, contextlib.redirect_stdout(sys.stderr), \
             patch.object(socket.socket, 'connect', side_effect=OSError('Offline test')):
         configure(temp)
-        results = run(sys.argv[1], Path(temp))
+        results = run(sys.argv[1], Path(temp), progress)
     print(json.dumps(results))

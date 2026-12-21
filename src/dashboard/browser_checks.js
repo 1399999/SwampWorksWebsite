@@ -12,6 +12,9 @@ window.addEventListener('load', async () => {
         } catch {
             results['ui_' + name] = false;
         }
+        // The final DOM snapshot also carries all results if a progress update fails.
+        const body = JSON.stringify(['ui_' + name, results['ui_' + name]]);
+        await window.sendProgress({method:'POST', body}).catch(() => {});
     };
     const output = document.createElement('output');
     output.id = 'check-results';
