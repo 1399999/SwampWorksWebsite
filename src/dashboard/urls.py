@@ -1,11 +1,12 @@
 from .testing import run_checks
 from django.urls import path, include
-from . import views
+from . import console, views
 
 app_name = 'dashboard'
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('admin/console/source/<int:project_id>/', console.source, name='console_source'),
     path('admin/console/', views.admin_console, name='admin_console'),
     path('admin/testing/', run_checks, name='run_checks'),
     path('admin/', views.admin_index, name='admin'),

@@ -39,8 +39,9 @@ class AdminTestingTests(TestCase):
         self.assertIn('no-store', page['Cache-Control'])
         self.assertNotContains(page, 'console-key')
         self.assertNotContains(self.client.get(url), 'console-sections')
-        self.assertContains(page, '1399999/SwampWorksWebsite Main Commit 66')
+        self.assertContains(page, '1399999/SwampWorksWebsite Main Commit 67')
         self.assertContains(page, 'reviewer@swampworks')
+        self.assertContains(page, '<span class="path">~</span>')
         self.assertContains(page, 'id="console-sections"')
         sections = page.context['sections']
         self.assertEqual([item['key'] for item in sections], list(SECTIONS))
@@ -233,3 +234,81 @@ class AdminTestingTests(TestCase):
         self.assertEqual(self.client.post(self.url, {'section': 'all'}).status_code, 423)
         self.assertEqual(other.post(reverse('landing_page:ideas'), {'description':'Other'}).status_code, 302)
         self.assertTrue(Idea.objects.filter(description='Other').exists())
+
+@override_settings(CONSOLE_PASSKEY='console-key', ADMIN_PASSKEY='admin-key')
+class ConsoleDirectoryTests(TestCase):
+    def setUp(self):
+        from landing_page.models import Project
+        self.client.force_login(User.objects.create_user(username='reader', role='admin'))
+        self.project = Project.objects.create(title='Boat Club', description='Test boat',
+                                              technologies='Django, JS', status='completed')
+        self.url = reverse('dashboard:console_source', args=[self.project.pk])
+
+    def unlock(self):
+        return self.client.post(reverse('dashboard:admin_console'), {'passkey': 'console-key'}).context
+
+    def test_project_data(self):
+        from landing_page.models import Project
+        self.project.images.create(image='projects/boat.png')
+        self.project.members.create(name='Sam', role='Leader')
+        Project.objects.create(title='Boat Club')
+        directories = self.unlock()['projects']
+        self.assertEqual(len({entry['name'] for entry in directories}), len(directories))
+        directory = next(entry for entry in directories if entry['id'] == self.project.pk)
+        self.assertEqual(directory['files'], {'title':'Boat Club', 'about':'Test boat',
+                         'built':'Django, JS', 'status':'Completed'})
+        self.assertEqual(directory['team'], [['Sam', 'Leader']])
+        self.assertEqual(directory['images'][0]['name'], 'boat.png')
+        self.assertFalse(directory['linked'])
+
+    @patch('landing_page.github.console_tree')
+    def test_blank_and_access(self, tree):
+        self.assertEqual(self.client.post(self.url).status_code, 403)
+        token = self.unlock()['console_token']
+        self.assertEqual(self.client.post(self.url, {'token':token}).json(), {'entries':[]})
+        self.client.force_login(User.objects.create_user(username='another', role='admin'))
+        self.assertEqual(self.client.post(self.url, {'token':token}).status_code, 403)
+        tree.assert_not_called()
+
+    @patch('landing_page.github._contents_options', return_value={})
+    @patch('landing_page.github.requests.get')
+    def test_source_is_read_only(self, get, options):
+        from unittest.mock import Mock
+        self.project.files_name = 'Boat'
+        self.project.github_repo_id = 45
+        self.project.save()
+        data = {'token':self.unlock()['console_token']}
+        def response(payload, status=200):
+            return Mock(status_code=status, json=Mock(return_value=payload))
+        get.side_effect = [
+            response({'message':'Git Repository is empty.'}, 409),
+            response([{'commit':{'tree':{'sha':'abc'}}}]),
+            response({'tree':[{'path':'lib','type':'tree'}, {'path':'lib/x.py','type':'blob'}]}),
+            response({'type':'file','encoding':'base64','sha':'abc','size':2,'content':'SGk='}),
+        ]
+        self.assertEqual(self.client.post(self.url,data).json()['entries'], [])
+        entries = self.client.post(self.url,data).json()['entries']
+        self.assertEqual(entries, [{'path':'lib','directory':True},{'path':'lib/x.py','directory':False}])
+        self.assertEqual(self.client.post(self.url,dict(data,path='lib/x.py')).json()['text'],'Hi')
+        self.assertEqual(self.client.post(self.url,dict(data,path='../bad')).status_code,400)
+        self.assertTrue(all(call.args == (45, 'Boat', 'read') for call in options.call_args_list))
+
+    @patch('landing_page.github.read_file')
+    def test_console_binary_previews(self, read):
+        self.project.files_name = 'Boat'
+        self.project.github_repo_id = 45
+        self.project.save()
+        token = self.unlock()['console_token']
+        for name, content, mime in [
+            ('guide.PDF', b'%PDF-1.7', 'application/pdf'),
+            ('photo.png', b'\x89PNG\x00', 'image/png'),
+            ('drawing.svg', b'<svg/>', 'image/svg+xml'),
+            ('raw.bin', b'\x00data', 'application/octet-stream'),
+            ('unknown', b'\xff', 'application/octet-stream'),
+        ]:
+            read.return_value = (content, 'abc')
+            response = self.client.post(self.url, {'token':token, 'path':name})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response['Content-Type'], mime)
+            self.assertEqual(response.content, content)
+            self.assertIn('no-store', response['Cache-Control'])

@@ -24,6 +24,10 @@
         .unavailable { color: #e3b341; }
         #command-line[hidden] { display: none; }
         body:has(#test-progress:not([hidden])) main { padding-bottom: 8rem; }
+        #history table { border-collapse: collapse; margin: .4rem 0; white-space: pre-wrap; }
+        #history th, #history td { border: 1px solid #46515d; padding: .25rem .9rem; }
+        #history th { color: #79c0ff; }
+        #history a { color: #79c0ff; }
         .error { color: #ff938b; }
         #command-line { scroll-margin-bottom: 8rem; display: flex; flex-wrap: wrap; column-gap: 1ch; margin: 0; }
         #command {
@@ -38,15 +42,17 @@
             outline: none;
         }
     </style>
-    <script defer src="{% static 'dashboard/console.js' %}?v=console-2"></script>
+    <script defer src="{% static 'dashboard/console.js' %}?v=console-7"></script>
 </head>
 <body>
     {{ sections|json_script:"console-sections" }}
-    <main>
+    {{ projects|json_script:"console-projects" }}
+    <main data-source="{% url 'dashboard:console_source' 0 %}" data-token="{{ console_token }}">
         <h1><strong>SwampWorks Console</strong> &middot; 1399999/SwampWorksWebsite Main Commit {{ version }}</h1>
         <div id="history" role="log" aria-label="Console output"></div>
+        <div id="source-loading" class="path" role="status" hidden>Loading from GitHub&hellip;</div>
         <form id="command-line">
-            <span class="prompt"><span class="host">{{ request.user.username }}@swampworks</span>:<span class="path">~/SwampWorksWebsite</span>$</span>
+            <span class="prompt"><span class="host">{{ request.user.username }}@swampworks</span>:<span class="path">~</span>$</span>
             <input id="command" aria-label="Command" autofocus autocomplete="off" autocapitalize="off" spellcheck="false">
         </form>
     </main>

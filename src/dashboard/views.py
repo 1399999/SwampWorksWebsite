@@ -21,6 +21,7 @@ from accounts.forms import CustomUserCreationForm
 from landing_page.history import available, change
 from landing_page.models import Project
 from .checklist import SECTIONS
+from .console import console_token, project_directories
 from .testing import reports
 
 # Create your views here.
@@ -55,7 +56,10 @@ def admin_console(request):
 def render_console(request):
     sections = [{'key': key, 'title': title, 'count': len(rows)}
                 for key, (title, rows) in SECTIONS.items()]
-    return render(request, 'dashboard/console.html', {'version': 66, 'sections': sections})
+    return render(request, 'dashboard/console.html', {
+        'version': 67, 'sections': sections, 'console_token': console_token(request),
+        'projects': list(project_directories()),
+    })
 
 
 @login_required

@@ -195,9 +195,12 @@ def _file_date(repo_id, item, url, options):
         return None
 
 
-def validate_directory(directory):
+def validate_directory(directory, *, allow_github=False):
+    reserved = {'', '.', '..', '.git'}
+    if not allow_github:
+        reserved.add('.github')
     if directory and (len(directory) > 4096 or any(
-            part.lower() in {'', '.', '..', '.git', '.github'} or re.search(r'[\\\x00-\x1f]', part)
+            part.lower() in reserved or re.search(r'[\\\x00-\x1f]', part)
             for part in directory.split('/'))):
         raise RepositoryError('Invalid or reserved folder path.')
 
@@ -258,8 +261,8 @@ def compare_versions(repo_id, name, path, current_ref, target_ref):
     return result
 
 
-def read_file(repo_id, name, path, ref=''):
-    validate_directory(path)
+def read_file(repo_id, name, path, ref='', *, allow_github=False):
+    validate_directory(path, allow_github=allow_github)
     if not path or not repo_id or not valid_name(name):
         raise RepositoryError('Invalid repository or file path.')
     try:
@@ -383,3 +386,32 @@ def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None, directory
         raise RepositoryError(f'GitHub returned HTTP {result.status_code}. Check repository access and branch rules.')
     except (requests.RequestException, KeyError, ValueError, TypeError):
         raise RepositoryError('Could not verify the GitHub response. Refresh before retrying.') from None
+
+
+def console_tree(repo_id, name):
+    """List the default branch without looking up a commit date for every file."""
+    if not repo_id or not valid_name(name):
+        raise RepositoryError('Invalid repository.')
+    try:
+        options = _contents_options(repo_id, name, 'read')
+        base = f'https://api.github.com/repos/{settings.GITHUB_ORG}/{name}'
+        head = requests.get(base + '/commits', params={'per_page': 1}, **options)
+        if head.status_code in (404, 409) and 'empty' in head.json().get('message', '').lower():
+            return []
+        if head.status_code != 200:
+            raise RepositoryError('Could not read the default branch.')
+        commits = head.json()
+        if not commits:
+            return []
+        root = commits[0]['commit']['tree']['sha']
+        response = requests.get(base + '/git/trees/' + root, params={'recursive': '1'}, **options)
+        if response.status_code != 200:
+            raise RepositoryError('Could not list the repository.')
+        tree = response.json()
+        if tree.get('truncated'):
+            raise RepositoryError('GitHub returned an incomplete repository tree.')
+        return [{'path': entry['path'], 'directory': entry['type'] == 'tree'}
+                for entry in tree['tree'] if entry['type'] in ('tree', 'blob')
+                and not (entry['path'].split('/')[-1] == '.gitkeep' and entry.get('size') == 0)]
+    except (requests.RequestException, KeyError, ValueError, TypeError, IndexError):
+        raise RepositoryError('Could not load the GitHub file list.') from None
