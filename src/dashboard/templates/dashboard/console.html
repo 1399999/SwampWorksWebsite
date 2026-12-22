@@ -55,10 +55,11 @@
             outline: none;
         }
     </style>
-    <script defer src="{% static 'dashboard/console.js' %}?v=console-13"></script>
+    <script defer src="{% static 'dashboard/console.js' %}?v=console-14"></script>
 </head>
 <body>
     {{ sections|json_script:"console-sections" }}
+    {{ git_usage|json_script:"git-usage" }}
     {{ projects|json_script:"console-projects" }}
     <main data-calendar="{% url 'landing_page:about' %}" data-projects="{% url 'landing_page:projects' %}"
           data-ideas="{% url 'landing_page:ideas' %}" data-contact="{% url 'landing_page:contact' %}"

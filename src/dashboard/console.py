@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 import uuid
 from pathlib import PurePosixPath
 
@@ -26,6 +27,7 @@ from landing_page.forms import MEMBER_ROLE_CHOICES, user_name_choices
 from accounts.models import User
 from landing_page.models import Project, ClubMeeting, Idea, DocumentChange, Contact, ProjectMember, ProjectImage
 from landing_page.views import INLINE_TYPES
+from . import console_git
 
 
 # Editable columns first, followed by context that must stay intact.
@@ -274,6 +276,22 @@ def source(request, project_id):
     path = request.POST.get('path', '')
     target = request.POST.get('target', '')
     upload = request.FILES.get('file')
+    local = console_git.workspace(request.user, repo) if repo else None
+    working = local and local.is_dir() and (target == 'src' or not target)
+    try:
+        if request.POST.get('action') == 'git':
+            return JsonResponse(console_git.execute(request, project))
+        if working:
+            with console_git.locked(local):
+                if not path:
+                    return JsonResponse({'entries': console_git.tree(local), 'working': True})
+                data, sha = console_git.file_contents(local, path, upload, request.POST.get('sha'))
+                if upload is not None:
+                    return JsonResponse({'sha': sha, 'working': True})
+    except (github.RepositoryError, ValueError) as error:
+        return JsonResponse({'error': str(error)}, status=400)
+    except (OSError, subprocess.TimeoutExpired):
+        return JsonResponse({'error': 'Git unavailable, timed out or could not access the working copy.'}, status=503)
     if upload is not None:
         if upload.size > 10 * 1024 * 1024:
             return JsonResponse({'error': 'File exceeds 10 MiB.'}, status=400)
@@ -306,7 +324,8 @@ def source(request, project_id):
     try:
         if not path:
             return JsonResponse({'entries': github.console_tree(repo, name)})
-        data, sha = github.read_file(repo, name, path, allow_github=True)
+        if not working:
+            data, sha = github.read_file(repo, name, path, allow_github=True)
         if request.POST.get('raw'):
             return HttpResponse(data, content_type='application/octet-stream', headers={'X-File-Sha': sha})
         mime = INLINE_TYPES.get(PurePosixPath(path).suffix[1:].lower())

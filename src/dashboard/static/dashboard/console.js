@@ -169,6 +169,7 @@
         pendingRequests++;
         loading.hidden = !!capture || (!!fields.target && fields.target !== 'src');
         try {
+            if (!loading.hidden) loading.textContent = fields.action === 'git' ? 'Running Git…' : 'Loading from GitHub…';
             if (!loading.hidden) loading.scrollIntoView({block: 'nearest'});
             return await fetchSource(project, path, fields, upload);
         } finally {
@@ -200,7 +201,12 @@
 
     async function load(node) {
         if (!node.children || !node.project || node.loaded) return;
-        const {entries} = await source(node.project);
+        const {entries, working} = await source(node.project);
+        node.working = !!working;
+        if (working && !node.announced) {
+            print('Git working copy active. Edits require git add, commit and push.', 'unavailable');
+            node.announced = true;
+        }
         for (const entry of entries) {
             const parts = entry.path.split('/');
             const leaf = parts.pop();
@@ -333,6 +339,7 @@
         else if (!node.path && !node.image) fields.original = JSON.stringify(node.team ?? node.text);
         if (node.path) Object.assign(fields, {target:'src', sha});
         const saved = await source(node.project, node.path || '', fields, blob);
+        if (saved.working) print('Saved locally. Commit and push to publish.', 'unavailable');
         if (node.team) node.team = saved.team;
         else if (node.image) node.image = saved.image;
         else if (!node.path) node.text = saved.text;
@@ -689,6 +696,64 @@
         () => print(collections.join(', ')));
     register('reject [NAME | #ID]', 'Reject a pending project by name or ID. Defaults to the current project.', reject,
         () => print('Use list pending for IDs. Confirm to remove the project. Undo with undo -p Admin.'));
+    const gitUsage = JSON.parse(document.getElementById('git-usage').textContent);
+    function gitHelp(command) {
+        if (command && !Object.hasOwn(gitUsage, command)) throw new Error('Unsupported Git command. Use git help.');
+        print('Run inside a project. The first Git command creates a private working copy of src.');
+        print('Edits then stay local until git add, git commit and git push. Only the linked origin is available.');
+        for (const [name, usage] of Object.entries(gitUsage)) {
+            if (!command || name === command) print('  git ' + name + ' ' + usage);
+        }
+    }
+
+    async function git(args) {
+        const [command, ...options] = args;
+        if (!command || command === 'help') return gitHelp(options[0]);
+        if (args.includes('-h') || args.includes('--help')) return gitHelp(command.startsWith('-') ? null : command);
+        if (!Object.hasOwn(gitUsage, command)) throw new Error('Unsupported Git command. Use git help.');
+        const dir = projectOf(cwd);
+        if (!dir?.info.linked) throw new Error('Enter a project with a linked GitHub repository.');
+        const src = dir.children.get('src');
+        const parts = [];
+        let folder = cwd;
+        while (folder !== dir && folder !== src) {
+            parts.unshift(folder.name);
+            folder = folder.parent;
+        }
+        const path = folder === src ? parts.join('/') : '';
+        if ((command === 'reset' && options.includes('--hard') ||
+            command === 'restore' || command === 'checkout' && options.includes('--') ||
+            command === 'stash' && options.includes('drop')) &&
+            !confirm('This can discard local changes. Continue?')) return;
+        const result = await source(dir.info.id, path, {action:'git', args:JSON.stringify(args)});
+        if (result.text) print(result.text, result.failed ? 'error' : '');
+        if (result.failed && !result.text) print('Git command exited unsuccessfully.', 'error');
+        src.children.clear();
+        src.loaded = false;
+        await load(src);
+        function remap(node) {
+            const names = [];
+            for (let p = node; p; p = p.parent) {
+                if (p === src) {
+                    let dest = src;
+                    for (const name of names) {
+                        const child = dest.children.get(name);
+                        if (!child?.children) break;
+                        dest = child;
+                    }
+                    return dest;
+                }
+                names.unshift(p.name);
+            }
+            return node;
+        }
+        cwd = remap(cwd);
+        previous = remap(previous);
+        stack.forEach((node, i) => stack[i] = remap(node));
+        pathLabel.textContent = locationOf(cwd);
+    }
+    register('git COMMAND [ARGS...]', 'Use Git in the current project. Run git help for supported commands.', git, () => gitHelp());
+
     register('help [COMMAND]', 'List commands or show help for one command.', help);
     register('pwd', 'Print the current directory.', () => print(locationOf(cwd)));
     register('ls [-a] [-l] [PATH ...]', 'List entries. -a includes hidden files and -l shows entry types.', ls);
@@ -747,7 +812,8 @@
         const start = word.lastIndexOf('/') + 1;
         const base = word.slice(0, start);
         let choices;
-        if (words[0] === 'list') choices = collections;
+        if (words[0] === 'git' && (words.length === 1 || words[1] === 'help')) choices = ['help', ...Object.keys(gitUsage)];
+        else if (words[0] === 'list') choices = collections;
         else if (words[0] === 'reject') choices = [...root.children.values()]
             .filter(dir => dir.info && !dir.info.approved).map(dir => dir.name === dir.info.files.title && !/^#?\d+$/.test(dir.name) ? dir.name : '#' + dir.info.id);
         else if (pageStart) {
@@ -848,7 +914,7 @@
         const line = document.createElement('div');
         line.append(prompt.cloneNode(true), ' ', input.value);
         const command = input.value.trim();
-        if (!/\s(?:-d|--down)$/.test(command)) output.append(line);
+        if (!/\s(?:-d|--down)$/.test(command) || /^git\s.*\s-d$/.test(command)) output.append(line);
         if (command) commands.push(input.value);
         position = commands.length;
         draft = '';
@@ -856,7 +922,7 @@
         input.readOnly = true;
         try {
             const [name, ...args] = tokenize(command);
-            if (['-d', '--down'].includes(args.at(-1))) {
+            if (args.at(-1) === '--down' || (args.at(-1) === '-d' && name !== 'git')) {
                 args.pop();
                 if (name !== 'down' || args.some(arg => ['-h','--help'].includes(arg))) {
                     capture = {name, parts:[]};
@@ -864,7 +930,7 @@
             }
             const item = registry.get(name);
             if (name && !item) print(name + ': command not found', 'error');
-            else if (item && args.some(arg => arg === '-h' || arg === '--help')) help([name]);
+            else if (item && name !== 'git' && args.some(arg => arg === '-h' || arg === '--help')) help([name]);
             else if (item) await item.run(args);
         } catch (error) {
             print(error.message, 'error');
