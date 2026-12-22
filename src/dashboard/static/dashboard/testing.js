@@ -80,6 +80,7 @@
         body.set('action', action);
         body.set('section', run.section);
         body.set('run_id', run.id);
+        if (run.consoleOnly) body.set('console_only', '1');
         return fetch(footer.dataset.url, {method:'POST', body, keepalive:action === 'launch'});
     }
 
@@ -187,11 +188,12 @@
     function begin(info) {
         const run = activeRun = {...info, results:{}};
         animation?.cancel();
-        footer.hidden = cancelButton.hidden = cancelButton.disabled = false;
-        if (status) status.textContent = 'Running tests…';
+        footer.hidden = !!run.consoleOnly;
+        cancelButton.hidden = cancelButton.disabled = false;
+        if (status && !run.consoleOnly) status.textContent = 'Running tests…';
         for (const button of buttons) {
             button.disabled = button.dataset.check !== run.section;
-            if (button.disabled) continue;
+            if (button.disabled || run.consoleOnly) continue;
             const original = button.cloneNode(true);
             run.restore = () => {
                 button.textContent = original.textContent;
@@ -209,7 +211,7 @@
             if (run.section === 'all' || run.section === group.dataset.section) run.results[group.dataset.section] = {};
         }
         setNavigationOnly(true);
-        display(saved);
+        if (!run.consoleOnly) display(saved);
         updateProgress(run, info.count || 0);
         footer.dispatchEvent(new CustomEvent('checks-start', {detail:info}));
         return run;
@@ -223,6 +225,7 @@
                 previous[name] = value;
                 footer.dispatchEvent(new CustomEvent('check-result', {detail:{key, name, value}}));
             }
+            if (run.consoleOnly) continue;
             const group = panel?.querySelector('[data-section="' + key + '"]');
             for (const row of group?.querySelectorAll('li') || []) {
                 const name = row.lastElementChild.textContent;
@@ -265,9 +268,10 @@
             label.textContent = data.cancelled ? 'Tests cancelled. Previous results kept.' : data.error;
             color = data.cancelled ? 'var(--bs-secondary-bg)' : '#ffabab';
         }
-        if (status) status.textContent = label.textContent;
-        display(saved);
+        if (status && !run.consoleOnly) status.textContent = label.textContent;
+        if (!run.consoleOnly) display(saved);
         footer.dispatchEvent(new CustomEvent('checks-end', {detail:label.textContent}));
+        if (run.consoleOnly) return;
         animation = footer.animate([
             {backgroundColor:getComputedStyle(footer).backgroundColor, opacity:1},
             {backgroundColor:color, opacity:1, offset:0.5},
@@ -365,12 +369,13 @@
     });
 
     footer.startChecks = start;
+    footer.cancelChecks = cancel;
 
-    function start(section, total) {
+    function start(section, total, consoleOnly = false) {
         if (activeRun) throw new Error('Tests are already running.');
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
             byte => byte.toString(16).padStart(2, '0')).join('');
-        const info = {section, id, total, started:Date.now()};
+        const info = {section, id, total, consoleOnly, started:Date.now()};
         try {
             localStorage.setItem(storageKey, JSON.stringify(info));
         } catch {

@@ -47,14 +47,119 @@
         return parent.children.get(name) || add(parent, name, {children: new Map()});
     }
 
-    for (const project of projects) {
+    for (const name of ['meeting', 'users', 'history', 'ideas']) {
+        add(root, name, {rootFile:true, project:0, target:name});
+    }
+
+    async function readRoot(node) {
+        return source(0, '', {target:node.name});
+    }
+
+    function mount(project) {
         const dir = folder(root, project.name);
+        dir.info = project;
         const src = folder(dir, 'src');
         if (project.linked) src.project = project.id;
         const images = folder(dir, 'images');
         for (const image of project.images) add(images, image.name, {image: image.url, project:project.id, target:'image:' + image.id});
         for (const [name, text] of Object.entries(project.files)) add(dir, name, {text, project:project.id});
         add(dir, 'team', {team: project.team, project:project.id});
+    }
+
+    projects.forEach(mount);
+
+    const titles = {'About Us':'calendar', Projects:'projects', 'All Projects':'projects',
+        'Project Ideas':'ideas', Contact:'contact', Admin:'admin'};
+
+    function pages() {
+        const result = Object.entries(titles).map(([name, document]) =>
+            ({name, document, url:terminal.dataset[document]}));
+        for (const dir of root.children.values()) {
+            if (!dir.info) continue;
+            const page = {document:'project-' + dir.info.id, url:dir.info.detail};
+            result.push({...page, name:dir.name}, {...page, name:'Projects/' + dir.name});
+        }
+        return result;
+    }
+
+    function pageFor(value) {
+        const key = value.replace(/^~?\//, '').replace(/\/$/, '').toLowerCase();
+        const page = pages().find(item => item.name.toLowerCase() === key);
+        if (!page) throw new Error('Unknown page. Press Tab for page titles.');
+        return page;
+    }
+
+    function projectOf(node) {
+        while (node && !node.info) node = node.parent;
+        return node;
+    }
+
+    function refreshProjects(updated) {
+        const old = [...root.children.values()].filter(node => node.info);
+        for (const dir of old) root.children.delete(dir.name);
+        updated.forEach(mount);
+        const byId = new Map([...root.children.values()].filter(node => node.info)
+            .map(node => [node.info.id, node]));
+        // Keep loaded GitHub folders and navigation references across project renames.
+        for (const dir of old) {
+            const fresh = byId.get(dir.info.id);
+            const src = dir.children.get('src');
+            if (fresh && src.project === fresh.children.get('src').project) {
+                src.parent = fresh;
+                fresh.children.set('src', src);
+            }
+        }
+        const replacement = node => {
+            const dir = projectOf(node);
+            if (!dir) return node;
+            const fresh = byId.get(dir.info.id);
+            if (!fresh) return root;
+            if (fresh === dir) return node;
+            return node === dir ? fresh : fresh.children.get(node.name) || fresh;
+        };
+        previous = replacement(previous);
+        stack.forEach((node, i) => stack[i] = replacement(node));
+        cwd = replacement(cwd);
+        pathLabel.textContent = locationOf(cwd);
+    }
+
+    async function change(action, args) {
+        let document = 'all';
+        if (['-p','--page'].includes(args[0])) {
+            const title = args.slice(1).join(' ');
+            if (title && !['~','/','~/'].includes(title)) document = pageFor(title).document;
+        } else if (args.length && (args.length !== 1 || !['-a','--all'].includes(args[0]))) {
+            throw new Error('Use ' + action + ' -h for options.');
+        }
+        const result = await fetchSource(0, '', {action, document});
+        if (result.projects) refreshProjects(result.projects);
+        print(result.message);
+    }
+
+    function gotoPage(args) {
+        let destination;
+        if (['-u','--url'].includes(args[0])) {
+            if (args.length !== 2 || !args[1]) throw new Error('Specify one SwampWorks URL.');
+            destination = args[1];
+        } else if (args.length) destination = pageFor(args.join(' ')).url;
+        else {
+            const dir = projectOf(cwd);
+            destination = dir ? dir.info.edit : terminal.dataset.admin;
+            if (dir) {
+                const parts = [];
+                let node = cwd;
+                while (node !== dir && node !== dir.children.get('src')) {
+                    parts.unshift(node.name);
+                    node = node.parent;
+                }
+                if (node !== dir) destination = dir.info.filesUrl +
+                    (parts.length ? '?folder=' + encodeURIComponent(parts.join('/')) : '');
+            }
+        }
+        const url = new URL(destination, location.origin + '/');
+        if (!['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin ||
+            url.username || url.password) throw new Error('Only SwampWorks URLs are allowed.');
+        window.open(url.href, '_blank', 'noopener,noreferrer');
     }
 
     const loading = document.getElementById('source-loading');
@@ -166,8 +271,8 @@
     }
 
 
-    function csv(rows) {
-        return [['Name', 'Role'], ...rows].map(row => row.map(value =>
+    function csv(rows, columns = ['Name', 'Role']) {
+        return [columns, ...rows].map(row => row.map(value =>
             /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value
         ).join(',')).join('\r\n') + '\r\n';
     }
@@ -194,6 +299,10 @@
     }
 
     async function contents(node) {
+        if (node.rootFile) {
+            const {text, sha, editable} = await readRoot(node);
+            return {blob:new Blob([text]), sha, editable};
+        }
         if (node.path || node.image) {
             const result = await source(node.project, node.path || '', {raw:'1', target:node.target || 'src'});
             if (!result.blob) throw new Error('File unavailable.');
@@ -220,7 +329,8 @@
 
     async function write(node, blob, sha) {
         const fields = {target:node.target || node.name};
-        if (!node.path && !node.image) fields.original = JSON.stringify(node.team ?? node.text);
+        if (node.rootFile) fields.sha = sha;
+        else if (!node.path && !node.image) fields.original = JSON.stringify(node.team ?? node.text);
         if (node.path) Object.assign(fields, {target:'src', sha});
         const saved = await source(node.project, node.path || '', fields, blob);
         if (node.team) node.team = saved.team;
@@ -257,7 +367,9 @@
             (node.team ? '   [CSV]' : view.binary ? '   [Base64]' : '');
         area.value = view.text;
         let clean = area.value;
-        status.textContent = node.team ? 'Name,Role • Use account names and Member or Leader. Removing rows removes access.' :
+        status.textContent = node.rootFile ? 'JSON • Editable fields: ' + original.editable +
+            (node.name === 'history' ? ' • Changing history can break undo/redo.' : '') :
+            node.team ? 'Name,Role • Use account names and Member or Leader. Removing rows removes access.' :
             view.binary ? 'Binary file • Edit Base64 or replace with -o or -f.' : 'Ctrl+O to save • Ctrl+X to exit';
         status.className = 'path';
         dialog.showModal();
@@ -314,25 +426,41 @@
             mode = flag.replace(/^-+/, '')[0];
             if (mode === 'f' && !(from = args[++i])) throw new Error('Specify a source after ' + flag);
         }
+        if (!mode && paths.length > 1 && paths[0].split('/').at(-1) === 'team') {
+            const [path, row, column, ...words] = paths;
+            const node = await fileAt(path);
+            const value = words.join(' ').trim();
+            if (!node.team || !/^\d+$/.test(row) || !/^[01]$/.test(column) || !value) {
+                throw new Error('Usage: edit team ROW COLUMN VALUE (0 = Name, 1 = Role)');
+            }
+            const index = Number(row);
+            if (index >= node.team.length) throw new Error('No team member at row ' + row + '.');
+            const rows = node.team.map(cells => cells.slice());
+            rows[index][column] = value;
+            await write(node, new Blob([csv(rows)]));
+            print('Saved ' + locationOf(node) + ' [' + index + ', ' + column + ']', 'host');
+            return;
+        }
         const path = single(paths) ?? window.prompt('SwampWorks file to edit');
         if (!path) return;
         // Open the picker before a GitHub tree request can consume browser activation.
         const picked = mode === 'o' ? pickFile() : null;
         const node = await fileAt(path);
-        if (node.team && mode !== 'a') throw new Error('Use edit -a ' + path + ' to edit the table as CSV.');
-        if (!node.team && mode === 'a') throw new Error('-a requires a table.');
+        if (node.team && mode !== 'a') throw new Error('Use edit ' + path + ' ROW COLUMN VALUE or edit -a ' + path + '.');
+        if (!node.team && !node.rootFile && mode === 'a') throw new Error('-a requires a table.');
+        if (node.name === 'history' && !confirm('Editing history can break undo/redo. Continue?')) return;
         if (!mode || mode === 'a') return openEditor(node, await contents(node));
         const blob = from ? (await contents(await fileAt(from))).blob : await picked;
         if (!blob) return;
-        const sha = node.path ? (await contents(node)).sha : undefined;
+        const sha = node.path || node.rootFile ? (await contents(node)).sha : undefined;
         await write(node, blob, sha);
         print('Saved ' + locationOf(node), 'host');
     }
 
-    function table(rows) {
-        if (capture) return print(csv(rows));
+    function table(rows, columns = ['Name', 'Role']) {
+        if (capture) return print(csv(rows, columns));
         const table = document.createElement('table');
-        for (const [index, row] of [['Name', 'Role'], ...rows].entries()) {
+        for (const [index, row] of [columns, ...rows].entries()) {
             const tr = table.insertRow();
             for (const value of row) {
                 const cell = document.createElement(index ? 'td' : 'th');
@@ -424,7 +552,7 @@
             try {
                 const node = await resolve(path);
                 if (node.children) throw new Error(path + ' is a directory');
-                const file = node.path ? await source(node.project, node.path) : node;
+                const file = node.rootFile ? await readRoot(node) : node.path ? await source(node.project, node.path) : node;
                 if (node.image || file.blob) {
                     if (capture) {
                         const blob = file.blob || (await contents(node)).blob;
@@ -478,6 +606,7 @@
     }
 
     function testHelp() {
+        print('Results stream in the console. Press Ctrl+C to cancel.');
         numbered.forEach((section, index) => print('    ' + (index + 1) + '  ' + section.title));
     }
 
@@ -487,6 +616,7 @@
             print('Append -d or --down to download command output instead of printing it.');
             print('Use help COMMAND, COMMAND -h or COMMAND --help for details.');
             print('Start with ls, then cd "Project Title". Use Tab to complete a path.');
+            print('Root JSON files: meeting, users, history (undo/redo), ideas. Use edit FILE or down FILE.');
             print('Each project contains src/, images/, title, status, about, built and team.');
             for (const [name, item] of registry) print('  ' + name.padEnd(9) + item.description);
             return;
@@ -513,6 +643,52 @@
     function register(usage, description, run, details) {
         registry.set(usage.split(' ')[0], {usage, description, run, details});
     }
+    for (const action of ['undo', 'redo']) {
+        register(action + ' [-a | --all | -p [PAGE] | --page [PAGE]]',
+            (action === 'undo' ? 'Undo' : 'Redo') + ' your latest available website change across all pages.',
+            args => change(action, args), () => {
+                print('-a, --all is the default. -p, --page limits history to a page. An empty page means all pages.');
+                print('Press Tab for page titles or use Projects/NAME for a specific project.');
+            });
+    }
+    register('goto [PAGE | -u URL | --url URL]', 'Open a navbar page or a same-site URL in a new tab.', gotoPage,
+        () => print('Without arguments, open Admin at root, project files under src, or the project editor elsewhere. Tab lists pages.'));
+    const collections = ['projects', 'pending', 'approved', 'repositories', 'ideas', 'users',
+        'admins', 'meetings', 'contacts', 'teams', 'images', 'history', 'pages', 'tests', 'files', 'commands'];
+
+    async function listRecords(args) {
+        if (!args.length) return print('Available lists: ' + collections.join(', '));
+        let target = args.join(' ').toLowerCase();
+        if (target === 'project ideas') target = 'ideas';
+        if (target === 'meeting') target = 'meetings';
+        if (!collections.includes(target)) throw new Error('Type list to see available lists.');
+        if (target === 'files') return ls(['-a']);
+        if (target === 'commands') return help([]);
+        if (target === 'pages') return table(pages().map(p => [p.name, p.url]), ['Page', 'URL']);
+        if (target === 'tests') return table(sections.map(s => [s.title, String(s.count)]), ['Section', 'Checks']);
+        const {columns, rows} = await fetchSource(0, '', {action:'list', target});
+        if (!rows.length) return print('No records found.');
+        table(rows.map(row => row.map(value => String(value ?? ''))),
+            columns.map(key => key.replaceAll('__', ' ').replaceAll('_', ' ')));
+    }
+
+    async function reject(args) {
+        const value = args.join(' ');
+        const {rows} = await fetchSource(0, '', {action:'list', target:'pending'});
+        const id = value ? (/^#?\d+$/.test(value) ? Number(value.replace('#', '')) : null) : projectOf(cwd)?.info.id;
+        const matches = rows.filter(row => id != null ? row[0] === id : value && row[1] === value);
+        if (matches.length !== 1) throw new Error('Choose one pending project. Use list pending for IDs.');
+        const [projectId, title] = matches[0];
+        if (!window.confirm('Reject and remove ' + title + ' (#' + projectId + ')?')) return print('Cancelled.');
+        const result = await fetchSource(projectId, '', {action:'reject'});
+        refreshProjects(result.projects);
+        print('Rejected ' + title + '. Use undo -p Admin to restore it.');
+    }
+
+    register('list [CATEGORY]', 'Show available lists or display all records in a category.', listRecords,
+        () => print(collections.join(', ')));
+    register('reject [NAME | #ID]', 'Reject a pending project by name or ID. Defaults to the current project.', reject,
+        () => print('Use list pending for IDs. Confirm to remove the project. Undo with undo -p Admin.'));
     register('help [COMMAND]', 'List commands or show help for one command.', help);
     register('pwd', 'Print the current directory.', () => print(locationOf(cwd)));
     register('ls [-a] [-l] [PATH ...]', 'List entries. -a includes hidden files and -l shows entry types.', ls);
@@ -550,10 +726,12 @@
     });
     register('cat [-f | --full] FILE [FILE ...]', 'Display 50 lines per text file by default. Use -f or --full for all lines. Show team as a table. Open images, PDFs and other binary files in a new tab.', cat);
     register('edit [FILE] [-o | -f SOURCE | -a]', 'Edit a file. Ctrl+O saves and Ctrl+X exits.', edit, () => {
+        print('edit team ROW COLUMN VALUE   Rows start at 0, excluding the header. Column 0 = account name, 1 = role.');
+        print('Example: edit team 0 1 Leader. Changing the name changes project access.');
         print('Without FILE, enter the destination when prompted. Binary files use Base64.');
         print('-o, --open        Replace from a local file picker, keeping the destination name.');
         print('-f, --file PATH   Replace from another SwampWorks path, keeping the destination name.');
-        print('-a, --all         Edit the entire team table as Name,Role CSV. Removed members lose access.');
+        print('-a, --all         Edit root JSON records or the team table as Name,Role CSV. Removed members lose access.');
     });
     register('down FILE', 'Download the complete original file. Team tables download as CSV.', down);
     register('clear', 'Clear the screen and keep command history.', () => output.replaceChildren());
@@ -563,11 +741,19 @@
     async function complete() {
         const original = input.value;
         const words = tokenize(original, true);
-        const word = words[0] === 'cd' && words.length > 1 ? words.splice(1).join(' ') : words.pop();
+        const pageStart = words[0] === 'goto' && words.length > 1 && !words[1].startsWith('-') ? 1 :
+            ['undo','redo'].includes(words[0]) && ['-p','--page'].includes(words[1]) && words.length > 2 ? 2 : 0;
+        const word = pageStart ? words.splice(pageStart).join(' ') : ['cd','reject'].includes(words[0]) && words.length > 1 ? words.splice(1).join(' ') : words.pop();
         const start = word.lastIndexOf('/') + 1;
         const base = word.slice(0, start);
         let choices;
-        if (!words.length || words[0] === 'help') choices = [...registry.keys()];
+        if (words[0] === 'list') choices = collections;
+        else if (words[0] === 'reject') choices = [...root.children.values()]
+            .filter(dir => dir.info && !dir.info.approved).map(dir => dir.name === dir.info.files.title && !/^#?\d+$/.test(dir.name) ? dir.name : '#' + dir.info.id);
+        else if (pageStart) {
+            const prefix = word.match(/^~?\//)?.[0] || '';
+            choices = pages().map(page => prefix + page.name);
+        } else if (!words.length || words[0] === 'help') choices = [...registry.keys()];
         else {
             const node = await resolve(base || '.', true);
             await load(node);
@@ -576,7 +762,7 @@
                 .map(child => base + child.name + (child.children ? '/' : ''));
         }
         if (original !== input.value || input.disabled) return;
-        const matches = choices.filter(name => name.startsWith(word));
+        const matches = choices.filter(name => pageStart ? name.toLowerCase().startsWith(word.toLowerCase()) : name.startsWith(word));
         if (matches.length === 1) {
             input.value = [...words, matches[0]].map(value =>
                 /[\s\\'"]/.test(value) ? '"' + value.replace(/[\\"]/g, '\\$&') + '"' : value
@@ -601,11 +787,18 @@
             return;
         }
         try {
-            footer.startChecks(section, total);
+            footer.startChecks(section, total, true);
         } catch (error) {
             print('Could not start tests: ' + error.message, 'error');
         }
     }
+
+    document.addEventListener('keydown', event => {
+        if (form.hidden && event.ctrlKey && event.key.toLowerCase() === 'c' && window.getSelection().isCollapsed) {
+            event.preventDefault();
+            footer.cancelChecks();
+        }
+    });
 
     footer.addEventListener('checks-start', ({detail}) => {
         form.hidden = true;

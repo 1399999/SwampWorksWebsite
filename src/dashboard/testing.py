@@ -140,6 +140,8 @@ def run_checks(request):
     keys = SECTIONS if section == 'all' else [section]
     run = {'user': request.user.pk, 'id': run_id, 'section': section,
            'total': sum(len(SECTIONS[k][1]) for k in keys), 'started': int(time.time() * 1000)}
+    if request.POST.get('console_only') == '1':
+        run['consoleOnly'] = True
     if action == 'launch':
         # The response can disconnect on navigation without closing the worker.
         messages = Queue()
