@@ -1,8 +1,17 @@
-"""Read-only project data for the passkey-protected console."""
+"""Project files for the passkey-protected console."""
+import csv
+import io
+import json
 import re
+import uuid
 from pathlib import PurePosixPath
 
+from PIL import Image
+
 from django.conf import settings
+from django import forms
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from django.utils.http import content_disposition_header
 from django.utils.crypto import constant_time_compare, salted_hmac
@@ -10,6 +19,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from landing_page import github
+from landing_page.forms import MEMBER_ROLE_CHOICES, user_name_choices
 from landing_page.models import Project
 from landing_page.views import INLINE_TYPES
 
@@ -42,9 +52,85 @@ def project_directories():
             'files': {'title': project.title, 'about': project.description,
                       'status': project.get_status_display(), 'built': project.technologies},
             'team': [[member.name, member.role] for member in project.members.all()],
-            'images': [{'name': unique_name(PurePosixPath(photo.image.name).name, photo.pk, image_names),
+            'images': [{'id': photo.pk, 'name': unique_name(PurePosixPath(photo.image.name).name, photo.pk, image_names),
                         'url': photo.image.url} for photo in project.images.all() if photo.image],
         }
+
+
+def save_team(project, text, original):
+    members = list(project.members.order_by('pk'))
+    if original != [[m.name, m.role] for m in members]:
+        raise ValidationError('Team changed. Reload the console before editing.')
+    rows = csv.reader(io.StringIO(text, newline=''), strict=True)
+    if next(rows, None) != ['Name', 'Role']:
+        raise ValidationError('Keep the Name,Role header.')
+    accounts = {label: int(pk) for pk, label in user_name_choices() if pk}
+    result, seen = [], set()
+    for row in rows:
+        if not row:
+            continue
+        if len(row) != 2 or not row[0].strip():
+            raise ValidationError(f'Expected Name,Role on row {rows.line_num}.')
+        name, role = (value.strip() for value in row)
+        # Preserve account links for existing names, including legacy unlinked members.
+        old = next((m for m in members if m.name == name), None)
+        if old:
+            members.remove(old)
+            user_id = old.user_id
+        elif name in accounts:
+            user_id = accounts[name]
+        else:
+            raise ValidationError(f'Unknown or ambiguous account: {name}. Use the project member dropdown label.')
+        if role not in dict(MEMBER_ROLE_CHOICES) and not (old and old.role == role):
+            raise ValidationError('Role must be Member or Leader.')
+        key = user_id or name
+        if key in seen:
+            raise ValidationError('Duplicate team member.')
+        seen.add(key)
+        member = project.members.model(project=project, name=name, role=role, user_id=user_id)
+        member.full_clean(exclude=['user'])
+        result.append(member)
+    if sum(m.role == 'Leader' for m in result) > 1:
+        raise ValidationError('Only one leader is allowed.')
+    project.members.all().delete()
+    project.members.bulk_create(result)
+    return {'team': [[m.name, m.role] for m in result]}
+
+
+@transaction.atomic
+def save_local(project, target, upload, original):
+    project = Project.objects.select_for_update().get(pk=project.pk)
+    if target.startswith('image:'):
+        photo = project.images.filter(pk=target[6:]).first() if target[6:].isdigit() else None
+        if not photo:
+            raise ValidationError('Image not found.')
+        name = PurePosixPath(photo.image.name).name
+        upload.name = name
+        image = forms.ImageField().clean(upload)
+        if image.image.format != Image.registered_extensions().get(PurePosixPath(name).suffix.lower()):
+            raise ValidationError('Use the original image format.')
+        # Keep the basename while giving the replacement a fresh storage/cache key.
+        photo.image.save(f'{uuid.uuid4().hex[:12]}/{name}', image)
+        return {'image': photo.image.url}
+    text = upload.read().decode('utf-8-sig')
+    if '\x00' in text:
+        raise ValidationError('Expected UTF-8 text.')
+    if target == 'team':
+        return save_team(project, text, json.loads(original))
+    field = {'title':'title', 'about':'description', 'built':'technologies', 'status':'status'}.get(target)
+    if not field:
+        raise ValidationError('Unknown project file.')
+    current = project.get_status_display() if field == 'status' else getattr(project, field)
+    if current != json.loads(original):
+        raise ValidationError('File changed. Reload the console before editing.')
+    if field != 'description':
+        text = text.strip()
+    if field == 'status':
+        text = text.lower()
+    value = project._meta.get_field(field).clean(text, project)
+    setattr(project, field, value)
+    project.save(update_fields=[field])
+    return {'text': project.get_status_display() if field == 'status' else value}
 
 
 @never_cache
@@ -58,6 +144,33 @@ def source(request, project_id):
         return JsonResponse({'error': 'Project no longer exists.'}, status=404)
     repo, name = project.github_repo_id, project.files_name
     path = request.POST.get('path', '')
+    target = request.POST.get('target', '')
+    upload = request.FILES.get('file')
+    if upload is not None:
+        if upload.size > 10 * 1024 * 1024:
+            return JsonResponse({'error': 'File exceeds 10 MiB.'}, status=400)
+        try:
+            if target == 'src':
+                github.validate_directory(path)
+                directory, _, filename = path.rpartition('/')
+                sha = request.POST.get('sha')
+                if not filename or not sha:
+                    raise ValidationError('Missing file or version.')
+                upload.name = filename
+                if upload.name != filename:
+                    raise ValidationError('Invalid filename.')
+                return JsonResponse(github.sync_files(repo, name, upload, sha, directory=directory))
+            return JsonResponse(save_local(project, target, upload, request.POST.get('original', 'null')))
+        except ValidationError as error:
+            return JsonResponse({'error': ' '.join(error.messages)}, status=400)
+        except (github.RepositoryError, csv.Error, ValueError) as error:
+            return JsonResponse({'error': str(error)}, status=400)
+    if target.startswith('image:'):
+        photo = project.images.filter(pk=target[6:]).first() if target[6:].isdigit() else None
+        if not photo:
+            return JsonResponse({'error': 'Image not found.'}, status=404)
+        with photo.image.open('rb') as image:
+            return HttpResponse(image.read(), content_type='application/octet-stream')
     if not repo or not name:
         if path:
             return JsonResponse({'error': 'File not found.'}, status=404)
@@ -65,7 +178,9 @@ def source(request, project_id):
     try:
         if not path:
             return JsonResponse({'entries': github.console_tree(repo, name)})
-        data, _ = github.read_file(repo, name, path, allow_github=True)
+        data, sha = github.read_file(repo, name, path, allow_github=True)
+        if request.POST.get('raw'):
+            return HttpResponse(data, content_type='application/octet-stream', headers={'X-File-Sha': sha})
         mime = INLINE_TYPES.get(PurePosixPath(path).suffix[1:].lower())
         if data.startswith(b'%PDF-'):
             mime = 'application/pdf'

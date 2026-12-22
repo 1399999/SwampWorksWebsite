@@ -39,7 +39,8 @@ class AdminTestingTests(TestCase):
         self.assertIn('no-store', page['Cache-Control'])
         self.assertNotContains(page, 'console-key')
         self.assertNotContains(self.client.get(url), 'console-sections')
-        self.assertContains(page, '1399999/SwampWorksWebsite Main Commit 67')
+        self.assertContains(page, f"1399999/SwampWorksWebsite Main Commit {page.context['version']}")
+        self.assertContains(page, 'id="editor"')
         self.assertContains(page, 'reviewer@swampworks')
         self.assertContains(page, '<span class="path">~</span>')
         self.assertContains(page, 'id="console-sections"')
@@ -312,3 +313,74 @@ class ConsoleDirectoryTests(TestCase):
             self.assertEqual(response['Content-Type'], mime)
             self.assertEqual(response.content, content)
             self.assertIn('no-store', response['Cache-Control'])
+
+    def replace(self, target, content, **fields):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.client.post(self.url, {
+            'token': self.unlock()['console_token'], 'target': target,
+            'file': SimpleUploadedFile('replacement', content), **fields,
+        })
+
+    def test_console_metadata_edits(self):
+        import json
+        for target, old, new in [('title', 'Boat Club', 'Boat'), ('built', 'Django, JS', 'Python'),
+                                 ('about', 'Test boat', 'Two lines\nhere'), ('status', 'Completed', 'Ongoing')]:
+            response = self.replace(target, new.encode(), original=json.dumps(old))
+            self.assertEqual(response.json(), {'text': new})
+            self.assertEqual(self.replace(target, b'stale', original=json.dumps(old)).status_code, 400)
+        self.assertEqual(self.replace('status', b'Unknown', original='"Ongoing"').status_code, 400)
+        self.assertEqual(self.replace('is_approved', b'1').status_code, 400)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.title, 'Boat')
+        self.assertEqual(self.project.status, 'ongoing')
+        self.assertFalse(self.project.is_approved)
+
+    def test_console_team_csv(self):
+        person = User.objects.create_user(username='sam')
+        self.project.members.create(name='Sam, S', role='Member', user=person)
+        original = '[["Sam, S","Member"]]'
+        content = b'Name,Role\r\n"Sam, S",Leader\r\n'
+        self.assertEqual(self.replace('team', content + b'reader,Leader', original=original).status_code, 400)
+        self.assertEqual(self.project.members.get().role, 'Member')
+        response = self.replace('team', content + b'reader,Member', original=original)
+        self.assertEqual(response.json(), {'team': [['Sam, S', 'Leader'], ['reader', 'Member']]})
+        self.assertEqual(self.project.members.get(role='Leader').user, person)
+        self.assertEqual(self.replace('team', b'Name,Role', original=original).status_code, 400)
+
+    @patch('landing_page.github.sync_files')
+    @patch('landing_page.github.read_file')
+    def test_console_source_replace(self, read, sync):
+        self.project.files_name = 'Boat'
+        self.project.github_repo_id = 45
+        self.project.save()
+        sha = 'a' * 40
+        read.return_value = (b'\xef\xbb\xbfHi\r\n', sha)
+        response = self.client.post(self.url, {'token': self.unlock()['console_token'],
+                                              'path': 'lib/test.txt', 'raw': '1'})
+        self.assertEqual(response.content, read.return_value[0])
+        self.assertEqual(response['X-File-Sha'], sha)
+        sync.return_value = {'sha': 'b' * 40}
+        self.assertEqual(self.replace('src', b'new', path='../test.txt', sha=sha).status_code, 400)
+        self.assertEqual(self.replace('src', b'new', path='lib/test.txt').status_code, 400)
+        sync.assert_not_called()
+        self.assertEqual(self.replace('src', b'new', path='lib/test.txt', sha=sha).json(), sync.return_value)
+        self.assertEqual(sync.call_args.args[2].name, 'test.txt')
+        self.assertEqual(sync.call_args.args[3], sha)
+        self.assertEqual(sync.call_args.kwargs, {'directory': 'lib'})
+
+    @override_settings(STORAGES={
+        'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    })
+    def test_console_image_replace(self):
+        import io
+        from PIL import Image
+        image = self.project.images.create(image='projects/boat.png')
+        target = f'image:{image.pk}'
+        data = io.BytesIO()
+        Image.new('RGB', (1, 1)).save(data, 'PNG')
+        self.assertEqual(self.replace(target, b'not an image').status_code, 400)
+        response = self.replace(target, data.getvalue())
+        self.assertTrue(response.json()['image'].endswith('/boat.png'))
+        read = self.client.post(self.url, {'token': self.unlock()['console_token'], 'target': target})
+        self.assertEqual(read.content, data.getvalue())
