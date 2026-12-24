@@ -19,6 +19,11 @@
                     <h3 class="h5 mb-0">{{ group.0 }}</h3>
                 </div>
                 <small class="text-secondary"></small>
+                {% if key == 'versions' %}
+                    <p class="small text-warning-emphasis mt-1 mb-2" data-history-warning hidden>
+                        Version history checks can give inconsistent results during Test all. Run this section separately to confirm a failure.
+                    </p>
+                {% endif %}
                 <ul class="list-unstyled mb-0">
                     {% for label, probes in group.1 %}
                         <li class="d-flex rounded px-1"><span class="flex-shrink-0 text-center me-2 fw-bold" style="width:1em">&bull;</span><span>{{ label }}</span></li>

@@ -10,6 +10,7 @@ from .console_git import FLAGS, USAGE
 # Each entry has a synopsis, argument notes and an optional example.
 GROUPS = {
     'Console basics': [
+        ('run [-f PATH | --file PATH]', 'Run a trusted UTF-8 text script with one console command per line. Use run to choose a local file or supply a SwampWorks path with -f or --file. Blank lines, # comments and shebangs are ignored. Commands share the current directory and wait for tests and editors. Errors stop the script and report a line number. Ctrl+C skips remaining commands. Earlier changes are kept. Shell programs, pipes, variables and nested scripts are unsupported.', 'run -f "src/checks.sh"'),
         ('docs', 'Open this reference in a new tab. Download all docs saves a searchable HTML copy for offline use.', ''),
         ('help [COMMAND]', 'List commands or explain one command. COMMAND -h and COMMAND --help also show usage.', 'help edit'),
         ('history', 'Show commands entered in this tab. Use the up and down arrows to recall them. Use list history for website changes.', ''),

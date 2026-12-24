@@ -323,10 +323,11 @@
         download(node.name, blob);
     }
 
-    function pickFile() {
+    function pickFile(accept = '') {
         return new Promise(resolve => {
             const picker = document.createElement('input');
             picker.type = 'file';
+            picker.accept = accept;
             picker.onchange = () => resolve(picker.files[0]);
             picker.oncancel = () => resolve(null);
             picker.click();
@@ -584,7 +585,7 @@
                 if (node.image || file.blob) {
                     if (capture) {
                         const blob = file.blob || (await contents(node)).blob;
-                        if (paths.length === 1) {
+                        if (paths.length === 1 && capture.name !== 'run') {
                             download(node.name, blob);
                             capture = null;
                         } else print(blob);
@@ -610,10 +611,16 @@
         for (const child of node.children.values()) await walk(child, visit, prefix + '  ');
     }
 
-    function tokenize(value, partial = false) {
+    function tokenize(value, partial = false, script = false) {
         const words = [];
         let word = '', quote = '', started = false, escape = false;
+        let offset = 0;
         for (const ch of value) {
+            if (script && ch === '#' && !started) {
+                const rest = value.slice(offset);
+                if (!/^#\d+(?:\s|$)/.test(rest)) break;
+            }
+            offset += ch.length;
             if (escape) { word += ch; escape = false; }
             else if (ch === '\\' && quote !== "'") escape = true;
             else if (quote) {
@@ -772,10 +779,65 @@
         previous = remap(previous);
         stack.forEach((node, i) => stack[i] = remap(node));
         pathLabel.textContent = locationOf(cwd);
+        if (result.failed && activeScript) throw new Error('Git command failed.');
     }
     register('git COMMAND [ARGS...]', 'Use Git in the current project. Run git help for supported commands.', git, () => gitHelp());
 
     register('help [COMMAND]', 'List commands or show help for one command.', help);
+    let activeScript = null;
+
+    async function runScript(args) {
+        if (activeScript) throw new Error('Nested scripts are not supported.');
+        if (args.length && (args.length !== 2 || !['-f', '--file'].includes(args[0]) || !args[1])) {
+            throw new Error('Usage: run or run -f PATH or run --file PATH');
+        }
+        const blob = args.length ? (await contents(await fileAt(args[1]))).blob :
+            await pickFile('.sh,.sw,.txt,text/plain,text/x-shellscript');
+        if (!blob) return;
+        const name = args[1] || blob.name;
+        let text;
+        try {
+            text = new TextDecoder('utf-8', {fatal:true}).decode(await blob.arrayBuffer());
+        } catch {
+            throw new Error(name + ': expected a UTF-8 text script.');
+        }
+        if (text.includes('\0')) throw new Error(name + ': expected a text script.');
+        const steps = [];
+        let line = 0;
+        try {
+            // Validate command names and quoting before running any lines.
+            for (const raw of text.split(/\r\n?|\n/)) {
+                line++;
+                const command = raw.trim();
+                if (!command || command.startsWith('#')) continue;
+                const words = tokenize(command, false, true);
+                if (!registry.has(words[0])) throw new Error(words[0] + ': command not found');
+                if (words[0] === 'run') throw new Error('Nested scripts are not supported.');
+                steps.push({line, command, words});
+            }
+            if (!steps.length) return print('No commands in ' + name + '.');
+            activeScript = {cancelled:false};
+            for (const step of steps) {
+                line = step.line;
+                if (activeScript.cancelled) break;
+                print('$ ' + step.command, 'path');
+                await dispatch(step.words);
+                form.scrollIntoView({block:'nearest'});
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+            if (activeScript.cancelled) print('Script cancelled.', 'unavailable');
+        } catch (error) {
+            throw new Error(name + ':' + line + ': ' + error.message);
+        } finally {
+            activeScript = null;
+        }
+    }
+
+    register('run [-f PATH | --file PATH]', 'Run a UTF-8 SwampWorks command script.', runScript, () => {
+        print('run opens a local file picker. Use run -f "src/checks.sh" for a console path.');
+        print('One command per line. Blank lines, # comments and shebangs are ignored.');
+        print('Only console commands run. No OS shell or nested scripts. Ctrl+C stops the remaining commands.');
+    });
     register('docs', 'Open the complete console reference in a new tab.', () => {
         window.open(terminal.dataset.docs, '_blank', 'noopener,noreferrer');
     });
@@ -839,7 +901,8 @@
         const start = word.lastIndexOf('/') + 1;
         const base = word.slice(0, start);
         let choices;
-        if (words[0] === 'git' && (words.length === 1 || words[1] === 'help')) choices = ['help', ...Object.keys(gitUsage)];
+        if (words[0] === 'run' && words.length === 1) choices = ['-f', '--file'];
+        else if (words[0] === 'git' && (words.length === 1 || words[1] === 'help')) choices = ['help', ...Object.keys(gitUsage)];
         else if (words[0] === 'list') choices = collections;
         else if (words[0] === 'reject') choices = [...root.children.values()]
             .filter(dir => dir.info && !dir.info.approved).map(dir => dir.name === dir.info.files.title && !/^#?\d+$/.test(dir.name) ? dir.name : '#' + dir.info.id);
@@ -869,27 +932,31 @@
         if (!args.length) return help(['test']);
         const option = args[0];
         if (args.length !== 1 || !/^(-a|[1-9])$/.test(option)) {
-            print('test: expected -a or a number from 1 to 9. Type test for help.', 'error');
-            return;
+            throw new Error('test: expected -a or a number from 1 to 9. Type test for help.');
         }
         const selected = numbered[Number(option) - 1];
         const section = selected?.key ?? 'all';
         const total = selected?.count ?? sections.reduce((sum, item) => sum + item.count, 0);
         if (typeof footer.startChecks !== 'function') {
-            print('Test runner did not load. Reload this tab and try again.', 'error');
-            return;
+            throw new Error('Test runner did not load. Reload this tab and try again.');
         }
-        try {
-            footer.startChecks(section, total, true);
-        } catch (error) {
-            print('Could not start tests: ' + error.message, 'error');
-        }
+        return new Promise((resolve, reject) => {
+            finishTest = resolve;
+            try {
+                footer.startChecks(section, total, true);
+            } catch (error) {
+                finishTest = null;
+                reject(error);
+            }
+        });
     }
 
+    let finishTest = null;
     document.addEventListener('keydown', event => {
-        if (form.hidden && event.ctrlKey && event.key.toLowerCase() === 'c' && window.getSelection().isCollapsed) {
+        if ((activeScript || form.hidden) && event.ctrlKey && event.key.toLowerCase() === 'c' && window.getSelection().isCollapsed) {
             event.preventDefault();
-            footer.cancelChecks();
+            if (activeScript) activeScript.cancelled = true;
+            if (form.hidden) footer.cancelChecks();
         }
     });
 
@@ -909,7 +976,8 @@
 
     footer.addEventListener('checks-end', ({detail}) => {
         print(detail, 'path');
-        finishDownload();
+        finishTest?.();
+        finishTest = null;
         form.hidden = false;
         input.focus();
         form.scrollIntoView({block:'nearest'});
@@ -935,6 +1003,30 @@
         input.setSelectionRange(input.value.length, input.value.length);
     });
 
+    async function dispatch([name, ...args]) {
+        if (!name) return;
+        const item = registry.get(name);
+        if (!item) throw new Error(name + ': command not found');
+        const outer = capture;
+        if (args.at(-1) === '--down' || (args.at(-1) === '-d' && name !== 'git')) {
+            args.pop();
+            if (name !== 'down' || args.some(arg => ['-h','--help'].includes(arg))) {
+                capture = {name, parts:[]};
+            }
+        }
+        try {
+            if (name !== 'git' && args.some(arg => arg === '-h' || arg === '--help')) help([name]);
+            else await item.run(args);
+        } catch (error) {
+            if (!capture || capture === outer) throw error;
+            print(error.message, 'error');
+            if (activeScript) throw error;
+        } finally {
+            if (capture !== outer) finishDownload();
+            capture = outer;
+        }
+    }
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (input.readOnly || input.disabled) return;
@@ -948,21 +1040,10 @@
         input.value = '';
         input.readOnly = true;
         try {
-            const [name, ...args] = tokenize(command);
-            if (args.at(-1) === '--down' || (args.at(-1) === '-d' && name !== 'git')) {
-                args.pop();
-                if (name !== 'down' || args.some(arg => ['-h','--help'].includes(arg))) {
-                    capture = {name, parts:[]};
-                }
-            }
-            const item = registry.get(name);
-            if (name && !item) print(name + ': command not found', 'error');
-            else if (item && name !== 'git' && args.some(arg => arg === '-h' || arg === '--help')) help([name]);
-            else if (item) await item.run(args);
+            await dispatch(tokenize(command));
         } catch (error) {
             print(error.message, 'error');
         } finally {
-            if (!form.hidden) finishDownload();
             input.readOnly = false;
         }
         if (!form.hidden) {

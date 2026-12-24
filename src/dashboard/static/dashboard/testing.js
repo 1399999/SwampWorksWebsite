@@ -31,6 +31,8 @@
             latest = Math.max(latest, stamp.getTime());
             report.deadline ??= now + report.remaining;
             const active = report.deadline > now;
+            const warning = group.querySelector('[data-history-warning]');
+            if (warning) warning.hidden = !!live || !active || !Object.values(report.results).includes(false);
             const missing = active && Object.values(report.results).includes(null);
             group.querySelector('small').textContent = 'Last tested ' + stamp.toLocaleString() +
                 (missing ? ' · Browser checks unavailable' : '');

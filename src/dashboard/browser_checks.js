@@ -281,39 +281,53 @@ window.addEventListener('load', async () => {
             });
         }
         const strip = byId('version-strip');
+        const historyReady = async predicate => {
+            const deadline = performance.now() + 750;
+            while (!predicate()) {
+                if (performance.now() >= deadline) throw new Error('History state did not settle');
+                await wait(10);
+            }
+        };
+        const currentReady = () => strip.children.length === 2 &&
+            byId('version-status').textContent === 'new';
         for (const name of ['tabs','retry','revision','diff','restore']) {
             await check(name, async () => {
                 failHistory = name === 'retry';
+                const previousConfirm = window.confirm;
                 openHistory('z.js',file('z.js',10));
-                await wait();
                 try {
                     if (failHistory) {
+                        await historyReady(() => !byId('version-more').disabled &&
+                            byId('version-more').textContent.includes('Retry') &&
+                            byId('version-status').textContent.includes('Showing current file'));
                         failHistory = false;
-                        if (!byId('version-more').textContent.includes('Retry')) return false;
                         byId('version-more').click();
-                        await wait();
-                        return strip.children.length === 2;
+                        await historyReady(currentReady);
+                        return byId('version-more').hidden;
                     }
+                    await historyReady(currentReady);
                     key(strip.lastElementChild,'ArrowLeft');
-                    await wait();
+                    await historyReady(() => byId('version-status').textContent === 'old');
                     if (name === 'tabs') return strip.lastElementChild.textContent.includes('Current') &&
                         strip.firstElementChild.getAttribute('aria-selected') === 'true';
                     if (name === 'revision') return byId('version-text').readOnly && byId('version-text').value === 'let a = 1;';
                     if (name === 'diff') {
                         byId('version-changes').click();
-                        await wait();
+                        await historyReady(() => byId('version-diff').querySelector('.diff-lines'));
                         const diff = byId('version-diff').textContent;
-                        return calls.at(-1).get('current_ref') === 'new' &&
+                        const comparison = calls.findLast(body => body.get('action') === 'diff');
+                        return comparison?.get('current_ref') === 'new' && comparison.get('ref') === 'old' &&
                             ['same','removed','added'].every(line => diff.includes(line));
                     }
                     let confirmed = false;
                     window.confirm = () => confirmed = true;
                     byId('version-revert').click();
-                    await wait();
+                    await historyReady(() => !byId('version-close').disabled && currentReady());
                     return confirmed && calls.some(b => b.get('action') === 'restore' && b.get('ref') === 'old');
                 } finally {
+                    failHistory = false;
+                    window.confirm = previousConfirm;
                     byId('version-close').click();
-                    await wait(50);
                 }
             });
         }
