@@ -5,6 +5,8 @@
         {% csrf_token %}
         <a class="btn btn-primary" data-test-action href="{% url 'dashboard:admin_console' %}"
            target="_blank" rel="noopener">Launch console</a>
+        <a class="btn btn-outline-primary" href="{% url 'dashboard:console_docs' %}"
+           target="_blank" rel="noopener">Go to docs</a>
         <button type="button" class="btn btn-primary" data-check="all">Test all</button>
         <span class="small text-secondary" id="last-test"></span>
         <span role="status" class="small"></span>

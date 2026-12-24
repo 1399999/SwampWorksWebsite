@@ -19,6 +19,32 @@ from .testing import reports
 
 
 class AdminTestingTests(TestCase):
+    def test_console_docs(self):
+        from .console_docs import GROUPS
+        from .console_git import USAGE
+        url = reverse('dashboard:console_docs')
+        panel = self.client.get(reverse('dashboard:admin')).content.decode()
+        self.assertLess(panel.index('Launch console'), panel.index('Go to docs'))
+        self.assertIn(f'href="{url}"', panel)
+        page = self.client.get(url)
+        self.assertContains(page, 'Download all docs')
+        self.assertContains(page, 'id="search"')
+        saved = self.client.get(url, {'download': '1'})
+        self.assertEqual(saved['Content-Disposition'], 'attachment; filename="SwampWorks-Console-Docs.html"')
+        self.assertNotContains(saved, 'data-token=')
+        self.assertNotContains(saved, '<script src=')
+        script = (Path(__file__).parent / 'static/dashboard/console.js').read_text(encoding='utf8')
+        commands = set(re.findall(r"register\('([\w-]+)", script)) | {'undo', 'redo'}
+        self.assertEqual(commands, {usage.split()[0] for group in GROUPS.values() for usage, _, _ in group})
+        for response in (page, saved):
+            for name in USAGE:
+                self.assertContains(response, f'id="git-{name}"')
+            for title, _ in list(SECTIONS.values())[:9]:
+                self.assertContains(response, title)
+        self.client.force_login(User.objects.create_user(username='member'))
+        self.assertRedirects(self.client.get(url, {'download': '1'}), reverse('accounts:admin_login'),
+                             fetch_redirect_response=False)
+
     def setUp(self):
         self.url = reverse('dashboard:run_checks')
         self.admin = User.objects.create_user(username='reviewer', role='admin', email='reviewer@example.org')

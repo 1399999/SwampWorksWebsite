@@ -776,6 +776,9 @@
     register('git COMMAND [ARGS...]', 'Use Git in the current project. Run git help for supported commands.', git, () => gitHelp());
 
     register('help [COMMAND]', 'List commands or show help for one command.', help);
+    register('docs', 'Open the complete console reference in a new tab.', () => {
+        window.open(terminal.dataset.docs, '_blank', 'noopener,noreferrer');
+    });
     register('pwd', 'Print the current directory.', () => print(locationOf(cwd)));
     register('ls [-a] [-l] [PATH ...]', 'List entries. -a includes hidden files and -l shows entry types.', ls);
     register('cd [PATH]', 'Change directory. Use .. for parent, - for previous, / or ~ for projects.', async args => {

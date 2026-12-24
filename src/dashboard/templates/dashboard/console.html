@@ -55,13 +55,13 @@
             outline: none;
         }
     </style>
-    <script defer src="{% static 'dashboard/console.js' %}?v=console-15"></script>
+    <script defer src="{% static 'dashboard/console.js' %}?v=console-16"></script>
 </head>
 <body>
     {{ sections|json_script:"console-sections" }}
     {{ git_usage|json_script:"git-usage" }}
     {{ projects|json_script:"console-projects" }}
-    <main data-calendar="{% url 'landing_page:about' %}" data-projects="{% url 'landing_page:projects' %}"
+    <main data-docs="{% url 'dashboard:console_docs' %}" data-calendar="{% url 'landing_page:about' %}" data-projects="{% url 'landing_page:projects' %}"
           data-ideas="{% url 'landing_page:ideas' %}" data-contact="{% url 'landing_page:contact' %}"
           data-admin="{% url 'dashboard:admin' %}" data-source="{% url 'dashboard:console_source' 0 %}" data-token="{{ console_token }}">
         <h1><strong>SwampWorks Console</strong> &middot; 1399999/SwampWorksWebsite Main Commit {{ version }}</h1>
