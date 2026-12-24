@@ -37,7 +37,7 @@
                 <button type="submit" class="btn btn-dark">Update</button>
             </form>
             <div class="d-flex gap-2 mt-2">
-                <a href="{% url 'landing_page:edit_project' project.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
+                <a data-test-action href="{% url 'landing_page:edit_project' project.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
                 {% if request.session.is_admin %}
                 <button type="button" class="btn btn-sm btn-danger"
                         data-bs-toggle="modal" data-bs-target="#deleteProjectModal"

@@ -1,0 +1,286 @@
+SWAMPWORKS CODING CLUB
+Application feature inventory
+19 December 2026
+
+This inventory covers the Django website in src/ and the feature requests in
+.prompts/prompts.md. Where requests changed over time, the current implementation
+determines what is listed. Email, storage and GitHub features depend on site
+configuration. This is a code review, not a live integration test.
+
+ACCESS AT A GLANCE
+
+  Visitor          Browse club information, meetings, approved projects, ideas
+                   and contacts. Register or sign in.
+  Signed-in user   Also submit projects and ideas, use the member dashboard
+                   and undo eligible changes.
+  Project member   Also view and edit their team's pending and approved projects,
+                   including files in connected repositories.
+  Club admin       Also moderate projects, manage users, meetings and contacts,
+                   remove ideas and manage all projects.
+  Django staff     Separate Django administration site with Django permissions.
+
+01. Club home, navigation and layout
+
+- The home page and About Us route present the club, its purpose and meeting
+  information. View Projects and Share an Idea lead to the relevant pages.
+- Responsive Bootstrap layout with SwampWorks branding, green primary controls,
+  active navigation links and a collapsible menu for smaller screens.
+- Projects dropdown links to All Projects and individual approved projects,
+  grouped into Current and Previous Projects and sorted by title within groups.
+- Navigation includes Project Ideas and Contact. Visitors see Log In and Sign Up.
+  Signed-in users see their full name or username, history controls, Admin
+  access and a Log Out confirmation dialog.
+- Admins see a pending-project badge beside Admin when submissions await
+  review. Counts above 99 display as 99+.
+- Shared footer contains club and school information, navigation links and a
+  contact strip populated from the contact directory. The file manager uses
+  its own toolbar instead of the standard navigation and footer.
+
+02. Meetings and calendar
+
+- The home page shows the next scheduled meeting and a list of meetings dated
+  today or later, ordered by date and time. Empty states explain when none
+  are scheduled.
+- Sunday-first monthly calendar highlights today and shows meeting badges on
+  the corresponding dates. A day can contain multiple meetings.
+- Previous and Next controls cross year boundaries. Month and year are in the
+  URL. The calendar updates without reloading the whole page, supports browser
+  Back and Forward, and falls back to normal navigation if the fetch fails.
+- Admins can add meetings with a title, date, optional time and description.
+  Saving takes them to the meeting month. They can remove a meeting from its
+  calendar badge. Meeting changes support site undo and redo.
+
+03. Accounts and administration
+
+- Registration collects first and last names, username, email, password and
+  confirmation. Forms report validation errors, including username conflicts
+  and mismatched passwords. Successful registration signs the user in.
+- Username/password login reports invalid credentials. Signed-in users visiting
+  login or registration go to the restricted dashboard, which greets the user
+  and provides a logout link.
+- A signed-in user can enter the configured admin passkey to gain a persistent
+  admin role. Existing admins bypass the prompt. Session access follows role
+  changes on subsequent requests.
+- The club admin dashboard combines pending project review, a user directory
+  and an Add a user form. The directory shows username, email, privilege and
+  join date. Archived accounts are excluded.
+- Admins can request promotion of another user. The requesting admin receives
+  a one-use email link valid for 48 hours and confirms the change on a page.
+  The site checks that the requester is still an active admin. It reports
+  sending failures and invalid or expired confirmations.
+- Admins can confirm demotion without an email. Demotion clears pending
+  promotion details. The dashboard prevents changing one's own role or
+  deleting one's own account.
+- Confirmed account deletion disables and archives the user for the one-day
+  undo window. Restoration reactivates the account as appropriate. Expired
+  archives are removed during cleanup.
+- The separate Django admin registers users, projects, ideas, meetings and
+  contacts. Project administration includes approval and status filters,
+  project images and team members.
+
+04. Project showcase and submissions
+
+- Public project listings separate ongoing and completed work. Cards open the
+  full project page. Cards and details present titles, descriptions, photos,
+  technology badges, team names and roles where supplied.
+- Multi-image projects have a photo carousel with indicators and previous/next
+  controls. Comma-separated technology names become individual badges.
+- Signed-in users can submit a title, description, technologies, one or more
+  photos, a team and optional GitHub files. At least one photo is required.
+  Repository files do not count as project photos.
+- Team selection uses searchable account dropdowns. Duplicate display names
+  are distinguished by username. Faded spare rows become active as users fill
+  them in. Extra rows are added dynamically and unused rows can stay blank.
+  In the Add Project picker, Enter selects the first match and Down Arrow
+  moves focus into the results without submitting the form.
+- Each person can appear only once per project. Roles are Member and Leader,
+  with at most one Leader. Editing also supports older manually entered names
+  and roles, adding members, changing assignments and removing team members.
+- Form errors are shown on the page. Successful submission displays a receipt
+  message and places the project in the approval queue.
+- A configured admin mailbox receives the title, description and review link.
+  A submission can still be saved if notification delivery fails.
+- The Awaiting Approval section is limited to projects linked to the signed-in
+  member. Admins can review all pending submissions. Pending detail pages are
+  restricted to the team and admins.
+- Admins can review, edit, approve or reject submissions. Approval records
+  the approving admin and time and publishes the project. Rejection removes
+  it after confirmation. Admins can also confirm deletion of a listed project.
+- Linked team members and admins can edit descriptions, titles, technologies,
+  status, team assignments and photos before or after approval. They can add
+  photos or mark existing ones for removal. Status can also be updated from
+  the project listing.
+- Edit access depends on the linked user account. A matching display name
+  alone does not grant access. Team membership does not grant moderation
+  privileges.
+- Connected projects offer Edit files from the detail and edit pages. The
+  edit page explains when no repository is connected and disables the button.
+
+05. Project ideas and contacts
+
+- Anyone can browse ideas, newest first. Signed-in users can post a text
+  description without an image. Ideas appear immediately, without project
+  approval. Line breaks are preserved.
+- The configured admin mailbox receives a separate idea notification with
+  the idea text and a link. Admins can confirm removal of ideas.
+- The public contact directory lists names, roles and clickable email addresses.
+  Admins can create, edit and confirm removal of contacts.
+- The footer uses the first matching President and Vice President entries,
+  ignoring role capitalization. Changes to those contacts update the footer.
+
+06. Website undo and redo
+
+- Signed-in users have per-user undo and redo controls. Buttons indicate
+  whether an eligible action is available and update as history expires.
+- Ctrl+Z and Ctrl+Y operate on the current page or project. Ctrl+Shift+Z and
+  Ctrl+Shift+Y operate across pages and return to the affected page. The
+  affected section is highlighted in yellow and fades back to normal.
+- Website shortcuts leave typing and editing shortcuts to focused form fields.
+- Tracked changes include meeting creation/removal, project submission,
+  editing, status, moderation and deletion, ideas, contacts, user creation,
+  account deletion and role changes. Related project photos and team records
+  are grouped with their project change.
+- History lasts one day. New changes clear redo entries for that document.
+  Unchanged saves do not create entries. The site checks permissions, current
+  membership, related accounts and record state before restoring a change.
+  It skips stale entries that would overwrite subsequent changes.
+- Restoring admin privileges still requires email confirmation. Site history
+  is separate from text-editor undo and GitHub file versions.
+
+07. GitHub repositories and project drafts
+
+- Add files opens a dedicated tab during project creation. Each draft uses a
+  signed identifier and session data to keep its file selection separate.
+- A naming dialog can suggest the project title without spaces. Users can
+  revise the name or confirm it. GitHub names are validated and the confirmed
+  repository name stays fixed even when the project title changes.
+- With GitHub configured, confirmation immediately creates an initialized
+  private repository under the configured account or organization. Creation
+  does not wait for project submission or approval.
+- The site stores the repository name and GitHub ID with the submitted project.
+  There is no picker for attaching an existing repository or creating one on
+  an existing project's edit page. Leaving a draft or removing a website
+  project does not automatically delete the GitHub repository.
+- The GitHub App uses installation credentials and repository-scoped access
+  for file operations. Creation includes account checks, throttling, duplicate
+  request protection and errors for unavailable names or missing permissions.
+- File actions require a signed-in user with the relevant draft, team access
+  or admin access. The app reports missing connections and installation or
+  Contents permission problems. Uploads are disabled without an active link.
+
+08. File browsing, selection and search
+
+- The manager lists files and folders in a table with selection controls,
+  file name, type, date added, size and actions. Files and folders have
+  distinct icons. Folder rows have a pale green background.
+- Date added uses the GitHub committer timestamp for the latest commit at the
+  path. Dates are cached by repository, path and file version. They can be
+  retrieved again after refresh. Missing dates sort last.
+- Click a column heading to cycle through ascending, descending and original
+  order. Names and types use case-insensitive natural sorting. Dates and
+  sizes use their underlying values. New uploads respect the active sort.
+- Open a folder in its own directory view. Click slash-separated breadcrumbs
+  to return to a parent or the repository root. Folder URLs support browser
+  Back and Forward, including during an upload.
+- The toolbar Back button retraces folder visits. A yellow border indicates
+  that the next click attempts to close the tab. The original project form
+  can retain unsaved work in its tab.
+- Individual checkboxes and a select-all checkbox support multiple selection.
+  The header shows a partial selection when appropriate.
+- Case-insensitive search filters names in the current directory. Search
+  subdirectories loads nested listings and shows paths to distinguish matches.
+  Click the X or press Escape to clear. Empty directories disable search.
+  If a nested listing fails, the page warns that results may be incomplete.
+- A right-click menu offers actions for empty space, selections, individual
+  rows and uploads. It supports keyboard navigation, Escape and outside-click
+  dismissal. Text fields and dialogs retain their normal context menus.
+
+09. Creating, uploading and managing files
+
+- Create file and Create folder dialogs accept a name in the current directory.
+  The app checks for conflicts and reserved paths. New files start empty.
+  Empty folders use a hidden .gitkeep placeholder.
+- One Upload menu offers multiple files or a folder. Folder uploads retain
+  nested paths. Empty local directories are not included in a folder upload.
+  Existing folder names are protected against accidental merging.
+- Uploads are queued and committed to GitHub one file at a time. The limit is
+  10 MiB per file. Replacing an existing file requires confirmation and its
+  current GitHub version. Invalid paths and reserved names are rejected.
+- Pending rows show a name, progress bar, percentage, transferred/total bytes
+  and Cancel. A folder aggregates child progress. Open it during transfer to
+  inspect subfolders and individual files.
+- The status line distinguishes transfer from saving to GitHub. Stable progress
+  rows, fixed counter space and automatic scrolling help follow the queue.
+  Completed items return to the regular columns and briefly flash green.
+- Cancel removes queued work. For saves already in progress the site can use
+  signed upload receipts to remove newly committed files or restore replaced
+  content. Folder cancellation covers previously saved children in that batch.
+  Version conflicts and unsuccessful rollbacks are reported.
+- The page warns before leaving during active uploads and summarizes successes,
+  cancellations and errors at the end of the batch.
+- Green arrow: download a single file directly or a folder/multiple items as
+  a ZIP. Selecting a folder and its descendants avoids duplicate entries.
+- Blue pencil: rename one file or folder. The control is disabled for checked
+  items in a multi-selection. A conflicting destination name is rejected.
+- Gray list: open a file's version history. The button remains visible and
+  disabled on folder rows so the action columns stay aligned.
+- Red trash can: confirm deletion of the selected paths, including folder
+  contents. Download and delete apply to the checked group when invoked on
+  a checked row. Rename and delete update GitHub through commits and check
+  for conflicting changes.
+
+10. Text editing and previews
+
+- Click a text filename to open a near-full-screen editor over a blurred
+  background. The full repository path is shown at the top. Text editing
+  supports UTF-8 files up to 10 MiB. Binary content is not editable as text.
+- A scroll-synchronized gutter displays line numbers. Extension-based syntax
+  highlighting colors keywords, comments, literals, strings, types, functions
+  and markup in common programming, configuration and web formats. Files over
+  250,000 characters keep line numbers without highlighting.
+- The editor autosaves after 1.2 seconds of inactivity. Ctrl+S or Cmd+S saves
+  immediately. Writes are serialized, use the previous GitHub file version
+  and preserve the detected line ending and UTF-8 byte order mark.
+- Undo and redo buttons and keyboard shortcuts operate within the open file.
+  Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes, and the editor also supports
+  Command-key equivalents. A new edit clears the redo stack.
+  History survives autosave. The X or Escape saves and closes the editor,
+  clearing that editing session's history.
+- Failed saves leave the editor open for retry. Users can explicitly discard
+  unsaved changes after a failure. Leaving with unsaved edits triggers a
+  browser warning.
+- Markdown files have Edit and Preview tabs. Preview renders the latest text,
+  including unsaved edits, with tables, strikethrough, formatted code and
+  supported relative assets. Raw HTML is disabled.
+- Supported images open in new tabs, including PNG, APNG, JPEG, GIF, WebP,
+  AVIF, BMP, ICO and SVG. SVG responses are sandboxed.
+- PDFs open in the browser's own viewer. Available annotation or editing tools
+  depend on the browser. Browser PDF edits do not autosave to GitHub.
+
+11. GitHub file version history
+
+- The history dialog shows timestamped commits for the selected path. Current
+  is the rightmost tab in the scrolling strip. Load older retrieves additional
+  batches of 25 commits. Left and Right Arrow switch between loaded revisions.
+  History errors offer retry and a current-file fallback.
+- Text revisions open read-only with line numbers and syntax highlighting.
+  Binary revisions show file information instead of a text comparison.
+- See changes starts off. Turning it on compares the pinned current snapshot
+  directly with the selected revision. The full file stays visible with old
+  and new line numbers, syntax highlighting and addition/deletion totals.
+  Red minus lines would be removed by reverting. Green plus lines would be
+  restored. Comparing Current with itself shows no changes.
+- The dated Revert button requests confirmation. Restoration writes a new
+  GitHub commit, preserving intervening history. The site checks the current
+  file version and disables reverting to identical content.
+
+12. Operation and maintenance
+
+- Django settings support SQLite for development and PostgreSQL for deployment,
+  local development media and configured S3 storage for media and static files.
+- Configurable SMTP delivery supports TLS. Project review, idea notifications
+  and admin promotion confirmations use distinct email workflows.
+- Expired website history and archived users are cleaned up during history
+  processing. The clear_meeting_history management command also runs cleanup.
+- The rename management command is a setup utility for renaming the Django
+  project itself. It is separate from renaming club projects or their files.

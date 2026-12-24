@@ -1,0 +1,21 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Console Login{% endblock %}
+
+{% block form %}
+    <h1 class="h2 mb-4">Console Login</h1>
+    {% if message %}
+        <div class="alert alert-danger" role="alert">{{ message }}</div>
+    {% endif %}
+    {% if configured %}
+        <form action="{% url 'dashboard:admin_console' %}" method="post">
+            {% csrf_token %}
+            <div class="mb-3">
+                <label for="console-key" class="form-label fw-semibold">Console passkey</label>
+                <input type="password" id="console-key" name="passkey" class="form-control"
+                       required autofocus autocomplete="off">
+            </div>
+            <button type="submit" class="btn btn-primary w-100 text-uppercase">Send verification code</button>
+        </form>
+    {% endif %}
+{% endblock %}

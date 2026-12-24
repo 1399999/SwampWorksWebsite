@@ -1,0 +1,32 @@
+{% load static %}
+<aside id="test-progress" hidden class="fixed-bottom shadow-lg border-top text-dark"
+       style="background-color:var(--bs-secondary-bg); z-index:1030" aria-label="Test progress"
+       data-user="{{ request.user.pk }}" data-url="{% url 'dashboard:run_checks' %}">
+    <div class="container d-flex gap-3 align-items-center py-3">
+        <div class="flex-grow-1">
+            <div class="d-flex flex-wrap align-items-baseline column-gap-3 mb-2 small">
+                <strong class="text-uppercase">Debugging</strong>
+                <span role="status"></span>
+            </div>
+            <div class="progress bg-white" style="height:.6rem" role="progressbar"
+                 aria-label="Tests completed" aria-valuemin="0">
+                <div class="progress-bar" style="transition:width .15s linear"></div>
+            </div>
+        </div>
+        <button type="button" class="btn btn-danger">Cancel</button>
+    </div>
+    {% csrf_token %}
+</aside>
+{{ request.active_test|default:None|json_script:"active-test" }}
+<style>
+    [data-test-locked] {
+        opacity: .5 !important;
+        filter: grayscale(1);
+        cursor: not-allowed !important;
+        pointer-events: auto !important;
+        box-shadow: none !important;
+    }
+    a[data-test-locked] { text-decoration: none; }
+    label:has([data-test-locked]) { cursor: not-allowed; }
+</style>
+<script defer src="{% static 'dashboard/testing.js' %}?v=console-4"></script>

@@ -218,6 +218,8 @@ function setupVersionHistory(repo, request, refresh) {
     dialog.oncancel = event => { if (session?.saving) event.preventDefault(); };
     close.onclick = () => dialog.close();
     dialog.onclose = () => {
+        // A queued close event can arrive after the next file has opened.
+        if (dialog.open) return;
         session = null;
         text.value = '';
         paint('');

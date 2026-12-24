@@ -152,12 +152,10 @@ class ProjectFilesTests(TestCase):
     def test_inline_files_and_markdown_preview(self, read_file):
         project = Project.objects.create(files_name='Boat', github_repo_id=123)
         url = reverse('landing_page:project_files', args=[project.pk])
-        self.client.force_login(get_user_model().objects.create_user(username='editor', role='admin'))
+        self.client.force_login(get_user_model().objects.create_user(username='editor', role='user'))
         self.assertEqual(self.client.get(url, {'view': 'manual.pdf'}).status_code, 302)
         read_file.assert_not_called()
-        session = self.client.session
-        session['is_admin'] = True
-        session.save()
+        self.client.force_login(get_user_model().objects.create_user(username='admin', role='admin'))
         read_file.return_value = (b'\x00\xff', 'abc')
         for path, mime in [('docs/a #.PDF', 'application/pdf'), ('photo.png', 'image/png'),
                            ('logo.svg', 'image/svg+xml')]:
@@ -308,9 +306,7 @@ class ProjectFilesTests(TestCase):
         project = Project.objects.get(github_repo_id=456, is_approved=False)
         self.assertEqual(project.files_name, 'Boat')
         self.assertNotIn(456, self.client.session.values())
-        session = self.client.session
-        session['is_admin'] = True
-        session.save()
+        self.client.force_login(get_user_model().objects.create_user(username='reviewer', role='admin'))
         self.assertIn(project, self.client.get(reverse('dashboard:admin')).context['pending_projects'])
 
     @override_settings(GITHUB_ORG='club', GITHUB_APP_ID='123', GITHUB_INSTALLATION_ID='456',

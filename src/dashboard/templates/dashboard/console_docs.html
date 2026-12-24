@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Console documentation | SwampWorks</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#182e34;--muted:#496069;--green:#00674e;--line:#d9e5e3;--bar:72px}
+body{margin:0;color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+header{position:sticky;top:0;background:#102e31;color:white;z-index:1}
+header div,main{max-width:1180px;margin:auto;padding:0 28px;display:flex}
+header div{height:var(--bar);align-items:center;gap:14px}
+header b{font-size:19px;letter-spacing:-.6px}
+header span{color:#b9d6d1;font-size:14px;border-left:1px solid #527371;padding-left:14px}
+a{color:var(--green);text-underline-offset:3px}
+header a{display:flex;align-items:center;gap:8px;margin-left:auto;background:#acf2ce;border-radius:7px;padding:9px 16px;text-decoration:none;color:#103832;font-weight:650;font-size:14px}
+header a:hover{background:#dcffeb}
+main{gap:6%;align-items:flex-start}
+nav{position:sticky;top:var(--bar);width:230px;flex-shrink:0;max-height:calc(100vh - var(--bar));overflow:auto;padding:32px 14px 32px 0}
+nav a{display:block;text-decoration:none;padding:3px 10px;color:var(--muted);border-radius:5px;font:14px/1.5 ui-monospace,Consolas,monospace}
+nav a:hover,nav a:focus{background:#edf8f4;color:var(--green)}
+nav strong,.label{display:block;color:var(--green);font-size:12px;text-transform:uppercase;letter-spacing:1.25px;font-weight:750}
+nav strong{margin:18px 10px 6px}
+input{font:inherit;font-size:14px;border:1px solid #a0b8b3;border-radius:6px;padding:10px;width:100%}
+input:focus{outline:2px solid var(--green)}
+section{max-width:800px;min-width:0;flex:1;padding:40px 0 100px;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.22;letter-spacing:-.035em}
+h1{font-size:clamp(32px,4vw,44px);margin:10px 0 18px}
+h2{font-size:25px;margin:40px 0 0;border-bottom:2px solid var(--ink);padding-bottom:12px}
+article{padding:24px 0;border-bottom:1px solid var(--line);scroll-margin-top:var(--bar)}
+article:target h3{color:var(--green)}
+h3{margin:0;font-size:18px;letter-spacing:0}
+code,kbd{font: .92em/1.6 ui-monospace,Consolas,monospace}
+h3 code{font-weight:700}
+p{color:var(--muted);margin:10px 0}
+p code,kbd{background:#eaf3f0;padding:2px 5px;border-radius:4px;color:#12483e}
+.example{display:block;background:#102e31;color:#e6f8ef;padding:11px 16px;border-radius:6px;margin-top:14px}
+.example:before{content:"$ ";color:#7aeab1}
+aside{border-left:3px solid #289170;padding:8px 20px;background:#f3f9f6;margin:24px 0}
+ol{columns:2;color:var(--muted);font-size:14px}
+li{break-inside:avoid}
+@media(max-width:740px){
+:root{--bar:62px}header div,main{padding:0 16px}header span{display:none}header a{padding:8px 10px;font-size:13px}
+main{display:block}nav{position:static;width:100%;padding:16px 0 0}nav div{display:none}section{padding-top:22px}ol{columns:1}}
+@media print{nav,header a{display:none}main,header{display:block;position:static}article{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div>
+    <b>SwampWorks</b><span>Console docs</span>
+    {% if not download %}
+    <a href="?download=1" download="SwampWorks-Console-Docs.html">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>
+        </svg>Download all docs
+    </a>
+    {% endif %}
+</div></header>
+<main>
+<nav aria-label="Console commands">
+    <input id="search" type="search" aria-label="Search documentation" placeholder="Search commands or flags">
+    <div>
+    {% for group, entries in groups.items %}
+        <strong>{{ group }}</strong>
+        {% for label, usage, notes, example in entries %}
+            <a href="#cmd-{{ usage|slugify }}">{{ label }}</a>
+        {% endfor %}
+    {% endfor %}
+    {% for name, usage, notes, flags in git %}<a href="#git-{{ name }}">git {{ name }}</a>{% endfor %}
+    </div>
+</nav>
+<section>
+    <div class="label">SwampWorks console</div>
+    <h1>Command reference</h1>
+    <div id="intro">
+        <p>Start with <code>ls</code> to see projects and root files. Use <kbd>Tab</kbd> to complete names and quote paths containing spaces. Examples use a sample project called Boat Club.</p>
+        <aside>
+            <p><b>Syntax</b> &nbsp; Replace uppercase placeholders with values. Brackets mark optional arguments, | separates alternatives and ... allows repetition.</p>
+            <p><b>Help</b> &nbsp; Append <code>-h</code> or <code>--help</code> to a command.</p>
+            <p><b>Download output</b> &nbsp; Append <code>-d</code> or <code>--down</code> to save results. For Git use <code>--down</code> because Git reserves <code>-d</code>.</p>
+        </aside>
+        <p>Root files are <code>meeting</code>, <code>users</code>, <code>history</code> and <code>ideas</code>. Each project contains <code>src/</code>, <code>images/</code>, <code>title</code>, <code>status</code>, <code>about</code>, <code>built</code> and <code>team</code>.</p>
+    </div>
+    <p id="empty" role="status" hidden>No matching commands. Try another name or option.</p>
+    {% for group, entries in groups.items %}
+    <div class="group">
+        <h2>{{ group }}</h2>
+        {% for label, usage, notes, example in entries %}
+        <article id="cmd-{{ usage|slugify }}">
+            <h3><code>{{ usage }}</code></h3><p>{{ notes }}</p>
+            {% if label == "test" %}
+            <ol>{% for title in tests %}<li>{{ title }}</li>{% endfor %}</ol>
+            {% endif %}
+            {% if example %}<code class="example">{{ example }}</code>{% endif %}
+        </article>
+        {% endfor %}
+        {% if group == "Git" %}
+        {% for name, usage, notes, flags in git %}
+        <article id="git-{{ name }}">
+            <h3><code>git {{ name }} {{ usage }}</code></h3>
+            <p>{{ notes }}</p>
+            {% if flags %}<p>Options &nbsp; <code>{{ flags }}</code></p>{% endif %}
+        </article>
+        {% endfor %}
+        {% endif %}
+    </div>
+    {% endfor %}
+</section>
+</main>
+<script>
+const search = document.getElementById('search');
+const groups = [...document.querySelectorAll('.group')];
+search.addEventListener('input', () => {
+    const query = search.value.trim().toLowerCase();
+    document.getElementById('intro').hidden = !!query;
+    let count = 0;
+    for (const group of groups) {
+        for (const item of group.querySelectorAll('article')) {
+            item.hidden = !item.textContent.toLowerCase().includes(query);
+            document.querySelector('nav a[href="#' + item.id + '"]').hidden = item.hidden;
+            if (!item.hidden) count++;
+        }
+        group.hidden = !group.querySelector('article:not([hidden])');
+    }
+    document.getElementById('empty').hidden = count > 0;
+    window.scrollTo(0, 0);
+});
+</script>
+</body>
+</html>

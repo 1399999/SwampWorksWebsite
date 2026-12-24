@@ -22,7 +22,7 @@
             {% csrf_token %}
             <button type="submit" class="btn btn-sm btn-primary">Approve</button>
         </form>
-        <a href="{% url 'landing_page:edit_project' project.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
+        <a data-test-action href="{% url 'landing_page:edit_project' project.pk %}" class="btn btn-sm btn-outline-dark">Edit</a>
         <form action="{% url 'landing_page:reject_project' project.pk %}" method="post" onsubmit="return confirm('Reject and delete this project?');">
             {% csrf_token %}
             <button type="submit" class="btn btn-sm btn-danger">Reject</button>
