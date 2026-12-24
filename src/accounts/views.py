@@ -4,6 +4,11 @@ from django.shortcuts import render, redirect
 from django.contrib.auth import authenticate, login, logout
 from django.http import HttpResponse
 
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+
+from .email_codes import verify_email
 from .forms import CustomUserCreationForm
 from .models import User
 
@@ -83,26 +88,28 @@ def register_view(request):
         form = CustomUserCreationForm()
         return render(request, 'accounts/register.html', {'form': form})
 
+@never_cache
+@sensitive_post_parameters('passkey', 'code')
 @login_required
 def admin_login_view(request):
-
-    #admins (the role, or an already-unlocked session) never need the passkey
-    if request.user.role == 'admin' or request.session.get('is_admin'):
+    if request.user.role == 'admin':
         return redirect('dashboard:admin')
-
     if request.method == 'POST':
-        passkey = request.POST.get('passkey', '')
-        if passkey and passkey == settings.ADMIN_PASSKEY:
-            #the right passkey makes this user a permanent admin
-            request.user.role = 'admin'
-            request.user.admin_token_hash = ''
-            request.user.admin_token_created = None
-            request.user.save(update_fields=['role', 'admin_token_hash', 'admin_token_created'])
-            request.session['is_admin'] = True
-            return redirect('dashboard:admin')
-        else:
-            return render(request, 'accounts/admin_login.html', {
-                'message': 'Incorrect passkey'
-            })
-    elif request.method == 'GET':
-        return render(request, 'accounts/admin_login.html')
+        key = settings.ADMIN_PASSKEY
+        followup = 'code' in request.POST or 'resend' in request.POST
+        if not key or not (followup or constant_time_compare(request.POST.get('passkey', ''), key)):
+            return render(request, 'accounts/admin_login.html', {'message': 'Incorrect passkey'})
+        challenge = verify_email(request, 'admin', key)
+        if challenge is not None:
+            return challenge
+        request.user.role = 'admin'
+        request.user.admin_token_hash = ''
+        request.user.admin_token_created = None
+        request.user.admin_requested_by = None
+        request.user.admin_change_id = None
+        request.user.save(update_fields=['role', 'admin_token_hash', 'admin_token_created',
+                                         'admin_requested_by', 'admin_change_id'])
+        request.session.cycle_key()
+        request.session['is_admin'] = True
+        return redirect('dashboard:admin')
+    return render(request, 'accounts/admin_login.html')

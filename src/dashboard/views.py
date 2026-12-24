@@ -16,6 +16,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 
+from accounts.email_codes import verify_email
 from accounts.models import User, ADMIN_TOKEN_LIFETIME
 from accounts.forms import CustomUserCreationForm
 from landing_page.history import available, change
@@ -35,7 +36,7 @@ def index(request):
     return render(request, 'dashboard/index.html')
 
 @never_cache
-@sensitive_post_parameters('passkey')
+@sensitive_post_parameters('passkey', 'code')
 @login_required
 def admin_console(request):
     if not request.session.get('is_admin'):
@@ -46,7 +47,11 @@ def admin_console(request):
     if not configured:
         message = 'Set CONSOLE_PASSKEY to a separate key before opening the console.'
     elif request.method == 'POST':
-        if constant_time_compare(request.POST.get('passkey', ''), key):
+        if ('code' in request.POST or 'resend' in request.POST or
+                constant_time_compare(request.POST.get('passkey', ''), key)):
+            challenge = verify_email(request, 'console', key)
+            if challenge is not None:
+                return challenge
             return render_console(request)
         message = 'Incorrect console passkey.'
     return render(request, 'dashboard/console_login.html', {
@@ -130,6 +135,9 @@ def request_admin_role(request, user_id):
 
 
 def send_admin_confirmation(request, target, change_id=None):
+    if not target.email:
+        messages.error(request, 'This account needs an email address before becoming an admin.')
+        return redirect('dashboard:admin')
     if not request.user.email:
         messages.error(request, 'Your account has no email address for confirmation.')
         return redirect('dashboard:admin')
@@ -138,7 +146,7 @@ def send_admin_confirmation(request, target, change_id=None):
     link = request.build_absolute_uri(reverse('dashboard:confirm_admin', args=[token]))
     hours = int(ADMIN_TOKEN_LIFETIME.total_seconds() // 3600)
     try:
-        send_mail(
+        sent = send_mail(
             subject=f'Confirm making {target.username} an admin',
             message=(
                 f"Hi {request.user.username},\n\n"
@@ -151,6 +159,8 @@ def send_admin_confirmation(request, target, change_id=None):
             recipient_list=[request.user.email],
             fail_silently=False,
         )
+        if not sent:
+            raise OSError('No confirmation sent')
     except Exception:
         messages.error(request, 'The confirmation email could not be sent. Check the email settings and try again.')
     else:
@@ -162,7 +172,7 @@ def send_admin_confirmation(request, target, change_id=None):
                                    'admin_requested_by', 'admin_change_id'])
         messages.success(
             request,
-            f'Confirmation email sent to {request.user.email}. {target.username} becomes an admin once you open the link and confirm.',
+            f'Confirmation email sent to {request.user.email}. After approval, {target.username} must also verify their email.',
         )
 
     return redirect('dashboard:admin')
@@ -198,9 +208,16 @@ def clear_confirmation(target):
                                'admin_requested_by', 'admin_change_id'])
 
 
+@never_cache
 @transaction.atomic
 def confirm_admin(request, token):
-    target = User.objects.filter(admin_token_hash=_hash_token(token), is_active=True).first()
+    accepting = token.startswith('accept-')
+    if accepting and not request.user.is_authenticated:
+        return render(request, 'dashboard/confirm_admin.html', {'login_needed': True})
+    token_hash = _hash_token(token + ':' + request.user.email) if accepting else _hash_token(token)
+    target = User.objects.select_for_update().filter(admin_token_hash=token_hash, is_active=True).first()
+    if accepting and target and target.pk != request.user.pk:
+        target = None
     actor = target.admin_requested_by if target else None
     valid = bool(target and target.admin_confirmation_pending and actor and
                  actor.is_active and actor.role == 'admin' and target.role == 'user')
@@ -217,6 +234,25 @@ def confirm_admin(request, token):
             valid = entry is not None
 
     if request.method == 'POST' and valid:
+        if not accepting:
+            invitation = 'accept-' + secrets.token_urlsafe(32)
+            link = request.build_absolute_uri(reverse('dashboard:confirm_admin', args=[invitation]))
+            try:
+                sent = send_mail(
+                    'SwampWorks | Confirm your admin role',
+                    f'{actor.username} approved admin access for {target.username}.\n'
+                    'Sign in to that account, then open this link and confirm within 48 hours:\n'
+                    f'{link}\n\nIf you did not expect this, ignore this message.',
+                    settings.DEFAULT_FROM_EMAIL, [target.email], fail_silently=False,
+                )
+            except Exception:
+                sent = 0
+            if not sent:
+                return render(request, 'dashboard/confirm_admin.html', {'delivery_failed': True})
+            target.admin_token_hash = _hash_token(invitation + ':' + target.email)
+            target.admin_token_created = timezone.now()
+            target.save(update_fields=['admin_token_hash', 'admin_token_created'])
+            return render(request, 'dashboard/confirm_admin.html', {'invited': True, 'target': target})
         with nullcontext() if entry else change(actor, 'admin', target, 'role change'):
             target.role = 'admin'
             clear_confirmation(target)
@@ -225,4 +261,4 @@ def confirm_admin(request, token):
                 entry.save(update_fields=['undone'])
         return render(request, 'dashboard/confirm_admin.html', {'confirmed': True, 'target': target})
 
-    return render(request, 'dashboard/confirm_admin.html', {'valid': valid, 'target': target if valid else None})
+    return render(request, 'dashboard/confirm_admin.html', {'valid': valid, 'accepting': accepting, 'target': target if valid else None})

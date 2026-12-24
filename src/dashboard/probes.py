@@ -1,5 +1,6 @@
 """Additional isolated scenarios for the admin checklist."""
 import os
+import re
 import runpy
 import tempfile
 from datetime import date, timedelta
@@ -31,7 +32,7 @@ def url(name, *args):
 class Scenarios(TestCase):
     def setUp(self):
         self.actor = User.objects.create_user(username='actor', role='admin', email='actor@example.com')
-        self.member = User.objects.create_user(username='member')
+        self.member = User.objects.create_user(username='member', email='member@example.com')
         self.signup = dict(username='visitor', first_name='Jo', last_name='Doe',
                            email='jo@example.com', password1='Blue-test42!', password2='Blue-test42!')
 
@@ -115,6 +116,11 @@ class Scenarios(TestCase):
         self.client.force_login(self.member)
         for key, expected in [('bad', False), (settings.ADMIN_PASSKEY, True)]:
             self.client.post(url('accounts:admin_login'), {'passkey':key})
+            if expected:
+                self.member.refresh_from_db()
+                self.assertEqual(self.member.role, 'user')
+                code = re.search(r'\b\d{6}\b', mail.outbox[-1].body)[0]
+                self.client.post(url('accounts:admin_login'), {'code': code})
             self.member.refresh_from_db()
             self.assertEqual(self.member.role == 'admin', expected)
             self.assertEqual(bool(self.client.session.get('is_admin')), expected)
@@ -148,7 +154,15 @@ class Scenarios(TestCase):
         self.assertFalse(self.client.get(link).context['valid'])
         self.actor.role = 'admin'
         self.actor.save()
-        self.assertTrue(self.client.post(link).context['confirmed'])
+        self.assertTrue(self.client.post(link).context['invited'])
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.role, 'user')
+        self.assertEqual(mail.outbox[-1].to, [self.member.email])
+        invitation = next(line for line in mail.outbox[-1].body.splitlines() if line.startswith('http'))
+        self.assertFalse(self.client.post(invitation).context['valid'])
+        self.client.force_login(self.member)
+        self.assertTrue(self.client.post(invitation).context['confirmed'])
+        self.assertFalse(self.client.post(invitation).context['valid'])
         self.assertFalse(self.client.get(link).context['valid'])
 
     def test_demotion(self):

@@ -40,8 +40,24 @@ ROOT_FILES = {
 }
 
 
-def root_data(model, editable, fixed):
-    rows = list(model.objects.select_for_update().order_by('pk').values('id', *editable, *fixed))
+def lookup_user(field, value):
+    value = value.strip()
+    if field not in ('username', 'email') or not value:
+        raise ValidationError('Specify a username or email address.')
+    query = {'username': value} if field == 'username' else {'email__iexact': value}
+    matches = list(User.objects.select_for_update().filter(**query)[:2])
+    if not matches:
+        raise ValidationError('No matching user.')
+    if len(matches) > 1:
+        raise ValidationError('Multiple users match. Use a unique username.')
+    return matches[0]
+
+
+def root_data(model, editable, fixed, account=None):
+    records = model.objects.select_for_update().order_by('pk')
+    if account:
+        records = records.filter(pk=account.pk)
+    rows = list(records.values('id', *editable, *fixed))
     text = json.dumps(rows, cls=DjangoJSONEncoder, ensure_ascii=False, indent=2)
     return {'text': text, 'sha': hashlib.sha256(text.encode()).hexdigest(),
             'editable': ', '.join(editable)}
@@ -52,7 +68,10 @@ def root_file(request):
     spec = ROOT_FILES.get(request.POST.get('target'))
     if not spec:
         return JsonResponse({'error': 'Unknown root file.'}, status=404)
-    current = root_data(*spec)
+    account = None
+    if request.POST.get('lookup') and spec[0] is User:
+        account = lookup_user(request.POST['lookup'], request.POST.get('value', ''))
+    current = root_data(*spec, account)
     upload = request.FILES.get('file')
     if upload is None:
         return JsonResponse(current)
@@ -78,12 +97,33 @@ def root_file(request):
                 changes[key] = model._meta.get_field(key).clean(value, None)
         if changes:
             model.objects.filter(pk=old['id']).update(**changes)
-    return JsonResponse(root_data(*spec))
+    return JsonResponse(root_data(*spec, account))
+
+
+@transaction.atomic
+def assign_member(project, data):
+    project = Project.objects.select_for_update().get(pk=project.pk)
+    members = list(project.members.order_by('pk'))
+    if json.loads(data.get('original', 'null')) != [[m.name, m.role] for m in members]:
+        raise ValidationError('Team changed. Reload the console before editing.')
+    index = int(data.get('row', '-1'))
+    if not 0 <= index < len(members):
+        raise ValidationError('Invalid team row.')
+    account = lookup_user(data.get('lookup'), data.get('value', ''))
+    member = members[index]
+    if not account.is_active or account.delete_after or any(
+            m.user_id == account.pk and m.pk != member.pk for m in members):
+        raise ValidationError('Account is inactive or already on this team.')
+    member.user = account
+    member.name = account.get_full_name() or account.username
+    member.full_clean()
+    member.save(update_fields=['user', 'name'])
+    return JsonResponse({'team': [[m.name, m.role] for m in members]})
 
 
 def console_token(request):
     # Bind requests from an unlocked console to this login and console key.
-    return salted_hmac('dashboard.console', f'{request.user.pk}:{request.session.session_key}:'
+    return salted_hmac('dashboard.console.email-verified', f'{request.user.pk}:{request.session.session_key}:'
                        f'{settings.CONSOLE_PASSKEY}', algorithm='sha256').hexdigest()
 
 
@@ -273,6 +313,12 @@ def source(request, project_id):
     if not project:
         return JsonResponse({'error': 'Project no longer exists.'}, status=404)
     repo, name = project.github_repo_id, project.files_name
+    if request.POST.get('action') == 'assign_member':
+        try:
+            return assign_member(project, request.POST)
+        except (ValidationError, ValueError) as error:
+            message = ' '.join(error.messages) if isinstance(error, ValidationError) else 'Invalid team data.'
+            return JsonResponse({'error': message}, status=400)
     path = request.POST.get('path', '')
     target = request.POST.get('target', '')
     upload = request.FILES.get('file')

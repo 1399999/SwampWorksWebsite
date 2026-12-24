@@ -44,3 +44,17 @@ class User(AbstractUser):
             and self.admin_token_created
             and timezone.now() - self.admin_token_created < ADMIN_TOKEN_LIFETIME
         )
+
+
+class EmailChallenge(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    purpose = models.CharField(max_length=12)
+    binding = models.CharField(max_length=64)
+    digest = models.CharField(max_length=64)
+    sent_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'purpose'], name='one_email_challenge_per_purpose'),
+        ]

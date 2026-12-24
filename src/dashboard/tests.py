@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -6,6 +7,7 @@ from threading import Event, Timer
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.core import mail
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -19,7 +21,7 @@ from .testing import reports
 class AdminTestingTests(TestCase):
     def setUp(self):
         self.url = reverse('dashboard:run_checks')
-        self.admin = User.objects.create_user(username='reviewer', role='admin')
+        self.admin = User.objects.create_user(username='reviewer', role='admin', email='reviewer@example.org')
         self.client.force_login(self.admin)
 
     @override_settings(CONSOLE_PASSKEY='console-key', ADMIN_PASSKEY='admin-key')
@@ -35,7 +37,14 @@ class AdminTestingTests(TestCase):
             denied = self.client.post(url, {'passkey': key})
             self.assertContains(denied, 'Incorrect console passkey')
             self.assertNotContains(denied, 'console-sections')
-        page = self.client.post(url, {'passkey': 'console-key'})
+        challenge = self.client.post(url, {'passkey': 'console-key'})
+        self.assertContains(challenge, 'Verify your email')
+        self.assertNotContains(challenge, 'console-sections')
+        self.assertEqual(mail.outbox[-1].to, [self.admin.email])
+        code = re.search(r'\b\d{6}\b', mail.outbox[-1].body)[0]
+        self.assertNotContains(self.client.post(url, {'code': 'invalid'}), 'console-sections')
+        page = self.client.post(url, {'code': code})
+        self.assertNotContains(self.client.post(url, {'code': code}), 'console-sections')
         self.assertIn('no-store', page['Cache-Control'])
         self.assertNotContains(page, 'console-key')
         self.assertNotContains(self.client.get(url), 'console-sections')
@@ -240,13 +249,18 @@ class AdminTestingTests(TestCase):
 class ConsoleDirectoryTests(TestCase):
     def setUp(self):
         from landing_page.models import Project
-        self.client.force_login(User.objects.create_user(username='reader', role='admin'))
+        self.client.force_login(User.objects.create_user(username='reader', role='admin', email='reader@example.org'))
         self.project = Project.objects.create(title='Boat Club', description='Test boat',
                                               technologies='Django, JS', status='completed')
         self.url = reverse('dashboard:console_source', args=[self.project.pk])
 
     def unlock(self):
-        return self.client.post(reverse('dashboard:admin_console'), {'passkey': 'console-key'}).context
+        if not hasattr(self, 'console_context'):
+            url = reverse('dashboard:admin_console')
+            self.client.post(url, {'passkey': 'console-key'})
+            code = re.search(r'\b\d{6}\b', mail.outbox[-1].body)[0]
+            self.console_context = self.client.post(url, {'code': code}).context
+        return self.console_context
 
     def test_project_data(self):
         from landing_page.models import Project
@@ -515,3 +529,30 @@ class ConsoleDirectoryTests(TestCase):
                      ['clone', 'https://example.org'], ['diff', '--no-index'], ['clean', '-f']]:
             with self.subTest(args=args), self.assertRaises(git.Error):
                 git.parse(args)
+
+    def test_account_selectors(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        account = User.objects.create_user(username='alex', email='alex@example.org',
+                                           first_name='Alex', last_name='Chen')
+        url = reverse('dashboard:console_source', args=[0])
+        token = self.unlock()['console_token']
+        for field, value in [('username', 'alex'), ('email', 'Alex@example.org')]:
+            data = dict(token=token, target='users', lookup=field, value=value)
+            result = self.client.post(url, data).json()
+            rows = json.loads(result['text'])
+            self.assertEqual(len(rows), 1)
+            self.assertEqual((rows[0]['first_name'], rows[0]['last_name']), ('Alex', 'Chen'))
+        rows[0]['email'] = 'new@example.org'
+        data.update(sha=result['sha'], file=SimpleUploadedFile('users', json.dumps(rows).encode()))
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        account.refresh_from_db()
+        self.assertEqual(account.email, 'new@example.org')
+        member = self.project.members.create(name='Previous', role='Leader')
+        data = dict(token=token, action='assign_member', lookup='email', value=account.email,
+                    row='0', original='[["Previous","Leader"]]')
+        User.objects.create_user(username='other', email=account.email)
+        self.assertEqual(self.client.post(self.url, data).status_code, 400)
+        data.update(lookup='username', value='alex')
+        self.assertEqual(self.client.post(self.url, data).json()['team'], [['Alex Chen', 'Leader']])
+        member.refresh_from_db()
+        self.assertEqual(member.user, account)

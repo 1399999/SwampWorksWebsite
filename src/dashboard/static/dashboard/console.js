@@ -52,7 +52,7 @@
     }
 
     async function readRoot(node) {
-        return source(0, '', {target:node.name});
+        return source(0, '', {target:node.name, ...node.selector});
     }
 
     function mount(project) {
@@ -335,7 +335,7 @@
 
     async function write(node, blob, sha) {
         const fields = {target:node.target || node.name};
-        if (node.rootFile) fields.sha = sha;
+        if (node.rootFile) Object.assign(fields, {sha}, node.selector);
         else if (!node.path && !node.image) fields.original = JSON.stringify(node.team ?? node.text);
         if (node.path) Object.assign(fields, {target:'src', sha});
         const saved = await source(node.project, node.path || '', fields, blob);
@@ -343,6 +343,7 @@
         if (node.team) node.team = saved.team;
         else if (node.image) node.image = saved.image;
         else if (!node.path) node.text = saved.text;
+        if (node.selector) node.selector.value = JSON.parse(saved.text)[0][node.selector.lookup];
         return saved.sha;
     }
 
@@ -422,9 +423,14 @@
 
     async function edit(args) {
         const paths = [];
-        let mode, from;
+        let mode, from, lookup;
         for (let i = 0; i < args.length; i++) {
             const flag = args[i];
+            if (['-u','--username','-e','--email'].includes(flag)) {
+                if (lookup) throw new Error('Choose one account lookup option.');
+                lookup = flag === '-u' || flag === '--username' ? 'username' : 'email';
+                continue;
+            }
             if (!['-o','--open','-f','--file','-a','--all'].includes(flag)) {
                 paths.push(flag);
                 continue;
@@ -432,6 +438,12 @@
             if (mode) throw new Error('Choose one edit mode.');
             mode = flag.replace(/^-+/, '')[0];
             if (mode === 'f' && !(from = args[++i])) throw new Error('Specify a source after ' + flag);
+        }
+        if (lookup && !mode && paths.length === 2 && paths[0].split('/').at(-1) === 'users') {
+            const file = await fileAt(paths[0]);
+            if (!file.rootFile) throw new Error('Use /users to edit accounts.');
+            const node = {...file, selector:{lookup, value:paths[1]}};
+            return openEditor(node, await contents(node));
         }
         if (!mode && paths.length > 1 && paths[0].split('/').at(-1) === 'team') {
             const [path, row, column, ...words] = paths;
@@ -442,12 +454,21 @@
             }
             const index = Number(row);
             if (index >= node.team.length) throw new Error('No team member at row ' + row + '.');
-            const rows = node.team.map(cells => cells.slice());
-            rows[index][column] = value;
-            await write(node, new Blob([csv(rows)]));
+            if (lookup) {
+                if (column !== '0') throw new Error('Account lookup requires column 0 (Name).');
+                const result = await fetchSource(node.project, '', {
+                    action:'assign_member', row, lookup, value, original:JSON.stringify(node.team),
+                });
+                node.team = result.team;
+            } else {
+                const rows = node.team.map(cells => cells.slice());
+                rows[index][column] = value;
+                await write(node, new Blob([csv(rows)]));
+            }
             print('Saved ' + locationOf(node) + ' [' + index + ', ' + column + ']', 'host');
             return;
         }
+        if (lookup) throw new Error('Use edit /users -u USERNAME or edit team ROW 0 -e EMAIL.');
         const path = single(paths) ?? window.prompt('SwampWorks file to edit');
         if (!path) return;
         // Open the picker before a GitHub tree request can consume browser activation.
@@ -793,6 +814,9 @@
     register('edit [FILE] [-o | -f SOURCE | -a]', 'Edit a file. Ctrl+O saves and Ctrl+X exits.', edit, () => {
         print('edit team ROW COLUMN VALUE   Rows start at 0, excluding the header. Column 0 = account name, 1 = role.');
         print('Example: edit team 0 1 Leader. Changing the name changes project access.');
+        print('edit /users -u USERNAME or edit /users -e EMAIL opens one account with both names visible.');
+        print('edit team ROW 0 -u USERNAME or -e EMAIL assigns that account and displays its full name.');
+        print('Long options: --username and --email.');
         print('Without FILE, enter the destination when prompted. Binary files use Base64.');
         print('-o, --open        Replace from a local file picker, keeping the destination name.');
         print('-f, --file PATH   Replace from another SwampWorks path, keeping the destination name.');

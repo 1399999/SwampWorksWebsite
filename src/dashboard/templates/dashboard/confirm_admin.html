@@ -7,13 +7,23 @@
         <div class="col-md-8 col-lg-5">
             <div class="card border-0 border-top border-primary border-5 shadow">
                 <div class="card-body p-4 p-md-5">
-                    {% if confirmed %}
+                    {% if login_needed %}
+                        <h1 class="h2">Sign in to accept</h1>
+                        <p>Sign in to the invited account, then reopen the link in your email.</p>
+                        <a href="{% url 'accounts:login' %}" class="btn btn-primary">Sign in</a>
+                    {% elif delivery_failed %}
+                        <h1 class="h2">Email delivery failed</h1>
+                        <p>Access has not changed. Reopen your approval link to try again.</p>
+                    {% elif invited %}
+                        <h1 class="h2">Approval sent</h1>
+                        <p>{{ target.username }} must sign in and confirm the link sent to their email before receiving admin access.</p>
+                    {% elif confirmed %}
                         <h1 class="h2 mb-3">Admin role confirmed</h1>
                         <p class="text-secondary">{{ target.username }} is now an admin.</p>
                         <a href="{% url 'landing_page:index' %}" class="btn btn-primary text-uppercase">Go to the site</a>
                     {% elif valid %}
                         <h1 class="h2 mb-3">Confirm admin role</h1>
-                        <p class="text-secondary">Make <strong>{{ target.username }}</strong> an admin? Only confirm if you requested this.</p>
+                        <p class="text-secondary">{% if accepting %}Accept admin access for {{ target.username }}?{% else %}Approve admin access for {{ target.username }} and send them a verification email?{% endif %}</p>
                         <form method="post">
                             {% csrf_token %}
                             <button type="submit" class="btn btn-primary w-100 text-uppercase">Confirm</button>
