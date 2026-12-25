@@ -76,7 +76,9 @@ def snapshot(model, pk):
         return {'role': obj.role, 'active': obj.is_active}
     state = {'record': fields(obj)}
     if model is Project:
-        state['members'] = [fields(member) for member in obj.members.order_by('pk')]
+        # Project snapshots must retain hidden memberships until account deletion expires.
+        members = ProjectMember.all_members.filter(project_id=pk).order_by('pk')
+        state['members'] = [fields(member) for member in members]
         state['images'] = [fields(image) for image in obj.images.order_by('pk')]
     return state
 
@@ -169,7 +171,7 @@ def restore(model, pk, target, inserting):
     save_record(model, target['record'], inserting)
     if model is Project:
         for child, key in ((ProjectMember, 'members'), (ProjectImage, 'images')):
-            child.objects.filter(project_id=pk).delete()
+            child._base_manager.filter(project_id=pk).delete()
             for data in target[key]:
                 save_record(child, data, True)
 

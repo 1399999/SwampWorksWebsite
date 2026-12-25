@@ -63,7 +63,7 @@ def render_console(request):
     sections = [{'key': key, 'title': title, 'count': len(rows)}
                 for key, (title, rows) in SECTIONS.items()]
     return render(request, 'dashboard/console.html', {
-        'version': 73, 'sections': sections, 'console_token': console_token(request),
+        'version': 75, 'sections': sections, 'console_token': console_token(request),
         'projects': list(project_directories()), 'git_usage': GIT_USAGE,
     })
 

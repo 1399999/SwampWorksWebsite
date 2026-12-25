@@ -50,14 +50,22 @@ class ProjectImage(models.Model):
         return f"Photo for {self.project}"
 
 
+class VisibleProjectMembers(models.Manager):
+    def get_queryset(self):
+        # Keep legacy text-only members, but hide archived accounts during the undo window.
+        return super().get_queryset().filter(user__delete_after__isnull=True)
+
+
 class ProjectMember(models.Model):
+    objects = VisibleProjectMembers()
+    all_members = models.Manager()
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='members')
     name = models.CharField(max_length=100)
     role = models.CharField(max_length=100)
     # set when the person was picked from the user dropdown; this is what grants access
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
-        on_delete=models.SET_NULL, related_name='project_memberships',
+        on_delete=models.CASCADE, related_name='project_memberships',
     )
 
     class Meta:
