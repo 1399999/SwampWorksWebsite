@@ -26,6 +26,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-25(@rn#gehs9i^-a9(v2m2$%bio6&r%%mx@2&=9m9r-wixk)6$')
+PASSWORD_RESET_TIMEOUT = 60 * 60
 ADMIN_PASSKEY = os.environ.get('ADMIN_PASSKEY')
 CONSOLE_PASSKEY = os.environ.get('CONSOLE_PASSKEY', '')
 

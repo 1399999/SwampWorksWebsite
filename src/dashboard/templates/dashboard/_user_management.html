@@ -9,6 +9,7 @@
             <thead>
                 <tr class="text-secondary text-uppercase small">
                     <th>Username</th>
+                    <th>Full name</th>
                     <th>Email</th>
                     <th>Privilege</th>
                     <th>Date Joined</th>
@@ -19,6 +20,7 @@
                 {% for account in users %}
                     <tr data-history-target="user-{{ account.pk }}">
                         <td>{{ account.username }}</td>
+                        <td>{{ account.get_full_name|default:"—" }}</td>
                         <td>{{ account.email }}</td>
                         <td>
                             {% if account.pk == user.pk %}
@@ -61,7 +63,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="5">No users found.</td>
+                        <td colspan="6">No users found.</td>
                     </tr>
                 {% endfor %}
             </tbody>

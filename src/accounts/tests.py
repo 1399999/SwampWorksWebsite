@@ -76,3 +76,56 @@ class AdminVerificationTests(TestCase):
         self.assertContains(self.start(), 'valid email address')
         self.assertFalse(EmailChallenge.objects.exists())
         self.assert_locked()
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class PasswordResetTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='alex', first_name='Alex', last_name='Chen', password='Old-test-231!',
+            email=f'{self._testMethodName}@example.org',
+        )
+        self.url = reverse('accounts:password_reset')
+
+    def request_link(self):
+        self.assertRedirects(self.client.post(self.url, {'email': self.user.email}),
+                             reverse('accounts:password_reset_done'))
+        self.assertEqual(mail.outbox[0].to, [self.user.email])
+        return next(line for line in mail.outbox[0].body.splitlines() if line.startswith('http'))
+
+    def test_reset_password_and_reject_reuse(self):
+        self.assertContains(self.client.get(reverse('accounts:login')), self.url)
+        self.assertContains(self.client.get(self.url), 'Send reset link')
+        link = self.request_link()
+        self.client.post(self.url, {'email': self.user.email.upper()})
+        self.assertEqual(len(mail.outbox), 1)
+        form = self.client.get(link, follow=True)
+        self.assertContains(form, 'Choose a new password')
+        password = 'Replaced-621!test'
+        response = self.client.post(form.request['PATH_INFO'], {
+            'new_password1': password, 'new_password2': password,
+        })
+        self.assertRedirects(response, reverse('accounts:password_reset_complete'))
+        self.assertContains(self.client.get(link), 'no longer valid')
+        self.assertFalse(self.client.login(username='alex', password='Old-test-231!'))
+        self.assertTrue(self.client.login(username='alex', password=password))
+
+    def test_archived_and_unknown(self):
+        link = self.request_link()
+        self.user.archive(timezone.now() + timedelta(hours=1))
+        self.assertContains(self.client.get(link), 'no longer valid')
+        for email in ['missing@example.org', self.user.email]:
+            self.assertRedirects(self.client.post(self.url, {'email': email}),
+                                 reverse('accounts:password_reset_done'))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_expiry(self):
+        link = self.request_link()
+        with self.settings(PASSWORD_RESET_TIMEOUT=-1):
+            self.assertContains(self.client.get(link), 'no longer valid')
+
+    def test_admin_full_name_column(self):
+        self.client.force_login(User.objects.create_user(username='owner', role='admin'))
+        page = self.client.get(reverse('dashboard:admin'))
+        self.assertContains(page, '<th>Full name</th>')
+        self.assertContains(page, '<td>Alex Chen</td>')

@@ -18,8 +18,11 @@
         </div>
 
         <div class="mb-3">
-            <label for="password" class="form-label fw-semibold">Password</label>
-            <input type="password" name="password" id="password" class="form-control">
+            <div class="d-flex justify-content-between align-items-baseline gap-2">
+                <label for="password" class="form-label fw-semibold">Password</label>
+                <a class="small" href="{% url 'accounts:password_reset' %}">Forgot password?</a>
+            </div>
+            <input type="password" name="password" id="password" class="form-control" autocomplete="current-password">
         </div>
 
         <input type="submit" value="Log In" class="btn btn-primary w-100 text-uppercase">

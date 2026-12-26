@@ -1,16 +1,45 @@
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import PasswordResetConfirmView, PasswordResetView
+from django.core.cache import cache
+from django.urls import reverse_lazy
 from django.shortcuts import render, redirect
 from django.contrib.auth import authenticate, login, logout
 from django.http import HttpResponse
 
-from django.utils.crypto import constant_time_compare
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 
 from .email_codes import verify_email
 from .forms import CustomUserCreationForm
 from .models import User
+
+
+class RequestPasswordReset(PasswordResetView):
+    template_name = 'accounts/password_reset.html'
+    email_template_name = 'accounts/password_reset_email.txt'
+    subject_template_name = 'accounts/password_reset_subject.txt'
+    success_url = reverse_lazy('accounts:password_reset_done')
+
+    def form_valid(self, form):
+        email = form.cleaned_data['email'].casefold()
+        key = salted_hmac('accounts.reset', email, algorithm='sha256').hexdigest()
+        if not cache.add('password-reset:' + key, True, timeout=60):
+            return redirect(self.success_url)
+        return super().form_valid(form)
+
+
+class ConfirmPasswordReset(PasswordResetConfirmView):
+    template_name = 'accounts/password_reset.html'
+    success_url = reverse_lazy('accounts:password_reset_complete')
+    extra_context = {'stage': 'confirm'}
+
+    def get_user(self, uidb64):
+        user = super().get_user(uidb64)
+        if user and user.is_active and not user.delete_after and user.has_usable_password():
+            return user
+        return None
 
 # Create your views here.
 def login_view(request):
