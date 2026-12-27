@@ -1,6 +1,6 @@
 import hashlib
 import secrets
-from datetime import timedelta
+from swamp_works.constants import HISTORY_LIFETIME
 from contextlib import nullcontext
 
 from django.db import transaction
@@ -10,24 +10,24 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 
 from accounts.permissions import admin_required
-from django.core.mail import send_mail
+from swamp_works.notifications import send_admin_link
 from django.shortcuts import render, redirect, get_object_or_404
-from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 
 from accounts.email_codes import verify_email
-from accounts.models import User, ADMIN_TOKEN_LIFETIME
+from accounts.models import User
 from accounts.forms import CustomUserCreationForm
-from landing_page.history import available, change
+from landing_page.history import available, change, mark_applied, save_form
 from landing_page.models import Project
 from .checklist import SECTIONS
 from .console_docs import GROUPS
 from .console_git import USAGE as GIT_USAGE
 from .console import console_token, project_directories
-from .testing import reports
+from .check_reports import reports
+from .console_tables import ROOT_FILES, record_tables
 
 # Create your views here.
 def index(request):
@@ -65,8 +65,9 @@ def render_console(request):
     sections = [{'key': key, 'title': title, 'count': len(rows)}
                 for key, (title, rows) in SECTIONS.items()]
     return render(request, 'dashboard/console.html', {
-        'version': 77, 'sections': sections, 'console_token': console_token(request),
+        'version': 78, 'sections': sections, 'console_token': console_token(request),
         'projects': list(project_directories()), 'git_usage': GIT_USAGE, 'command_groups': GROUPS,
+        'console_tables': {'roots': list(ROOT_FILES), 'lists': list(record_tables())},
     })
 
 
@@ -76,8 +77,7 @@ def admin_index(request):
     if request.method == 'POST':
         form = CustomUserCreationForm(request.POST)
         if form.is_valid():
-            with change(request.user, 'admin', form.instance, 'account creation'):
-                form.save()
+            save_form(request.user, 'admin', form, 'account creation')
             return redirect('dashboard:admin')
     else:
         form = CustomUserCreationForm()
@@ -99,7 +99,7 @@ def admin_delete_user(request, user_id):
         #prevent the logged in admin from deleting their own account
         if user_to_delete.pk != request.user.pk:
             with change(request.user, 'admin', user_to_delete, 'account deletion'):
-                user_to_delete.archive(timezone.now() + timedelta(days=1))
+                user_to_delete.archive(timezone.now() + HISTORY_LIFETIME)
 
     return redirect('dashboard:admin')
 
@@ -133,25 +133,7 @@ def send_admin_confirmation(request, target, change_id=None):
         return redirect('dashboard:admin')
     #random secret that goes in the emailed link; only its hash is saved
     token = secrets.token_urlsafe(32)
-    link = request.build_absolute_uri(reverse('dashboard:confirm_admin', args=[token]))
-    hours = int(ADMIN_TOKEN_LIFETIME.total_seconds() // 3600)
-    try:
-        sent = send_mail(
-            subject=f'Confirm making {target.username} an admin',
-            message=(
-                f"Hi {request.user.username},\n\n"
-                f"You asked to make {target.username} an admin on SwampWorks.\n\n"
-                f"To confirm, open this link:\n{link}\n\n"
-                f"The link works once and expires in {hours} hours. "
-                f"If you didn't make this request, ignore this email and nothing will change."
-            ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[request.user.email],
-            fail_silently=False,
-        )
-        if not sent:
-            raise OSError('No confirmation sent')
-    except Exception:
+    if not send_admin_link(request, target, token):
         messages.error(request, 'The confirmation email could not be sent. Check the email settings and try again.')
     else:
         target.admin_token_hash = _hash_token(token)
@@ -222,18 +204,7 @@ def confirm_admin(request, token):
     if request.method == 'POST' and valid:
         if not accepting:
             invitation = 'accept-' + secrets.token_urlsafe(32)
-            link = request.build_absolute_uri(reverse('dashboard:confirm_admin', args=[invitation]))
-            try:
-                sent = send_mail(
-                    'SwampWorks | Confirm your admin role',
-                    f'{actor.username} approved admin access for {target.username}.\n'
-                    'Sign in to that account, then open this link and confirm within 48 hours:\n'
-                    f'{link}\n\nIf you did not expect this, ignore this message.',
-                    settings.DEFAULT_FROM_EMAIL, [target.email], fail_silently=False,
-                )
-            except Exception:
-                sent = 0
-            if not sent:
+            if not send_admin_link(request, target, invitation, approved_by=actor):
                 return render(request, 'dashboard/confirm_admin.html', {'delivery_failed': True})
             target.admin_token_hash = _hash_token(invitation + ':' + target.email)
             target.admin_token_created = timezone.now()
@@ -243,8 +214,7 @@ def confirm_admin(request, token):
             target.role = 'admin'
             clear_confirmation(target)
             if entry:
-                entry.undone = not entry.undone
-                entry.save(update_fields=['undone'])
+                mark_applied(entry)
         return render(request, 'dashboard/confirm_admin.html', {'confirmed': True, 'target': target})
 
     return render(request, 'dashboard/confirm_admin.html', {'valid': valid, 'accepting': accepting, 'target': target if valid else None})

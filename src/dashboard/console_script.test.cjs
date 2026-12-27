@@ -31,6 +31,7 @@ function consolePage(script) {
     document.createElement = () => new Element();
     document.documentElement = {scrollHeight:10};
     get('console-sections').textContent = '[{"key":"one","title":"First","count":1}]';
+    get('console-tables').textContent = JSON.stringify({roots:['meeting', 'users', 'history', 'ideas'], lists:['projects']});
     get('console-commands').textContent = JSON.stringify(require('./console_commands.json'));
     get('git-usage').textContent = '{}';
     get('console-projects').textContent = JSON.stringify([{

@@ -1,6 +1,5 @@
 """Project files for the passkey-protected console."""
 import csv
-import hashlib
 import io
 import json
 import re
@@ -15,8 +14,8 @@ from django.conf import settings
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.core.serializers.json import DjangoJSONEncoder
 from django.urls import reverse
+from swamp_works.responses import json_error
 from django.http import HttpResponse, JsonResponse
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
@@ -25,80 +24,11 @@ from django.views.decorators.http import require_POST
 from landing_page import github, history
 from landing_page.forms import MEMBER_ROLE_CHOICES, user_name_choices
 from accounts.models import User
-from landing_page.models import Project, ClubMeeting, Idea, DocumentChange, Contact, ProjectMember, ProjectImage
+from landing_page.models import Project, ProjectMember, ProjectImage
 from landing_page.file_service import INLINE_TYPES, RepositoryFiles, file_response
 from landing_page.file_limits import MAX_FILE_BYTES, SIZE_ERROR
 from . import console_git
-
-
-# Editable columns first, followed by context that must stay intact.
-ROOT_FILES = {
-    'meeting': (ClubMeeting, ('title', 'description', 'date', 'time'), ('created_at',)),
-    'users': (User, ('first_name', 'last_name', 'email'), ('username', 'role', 'is_active', 'date_joined')),
-    'history': (DocumentChange, ('label', 'undone', 'expires_at'),
-                ('user_id', 'document', 'model', 'object_id', 'admin_only', 'before', 'after')),
-    'ideas': (Idea, ('description',), ('created_at',)),
-}
-
-
-def lookup_user(field, value):
-    value = value.strip()
-    if field not in ('username', 'email') or not value:
-        raise ValidationError('Specify a username or email address.')
-    query = {'username': value} if field == 'username' else {'email__iexact': value}
-    matches = list(User.objects.select_for_update().filter(**query)[:2])
-    if not matches:
-        raise ValidationError('No matching user.')
-    if len(matches) > 1:
-        raise ValidationError('Multiple users match. Use a unique username.')
-    return matches[0]
-
-
-def root_data(model, editable, fixed, account=None):
-    records = model.objects.select_for_update().order_by('pk')
-    if account:
-        records = records.filter(pk=account.pk)
-    rows = list(records.values('id', *editable, *fixed))
-    text = json.dumps(rows, cls=DjangoJSONEncoder, ensure_ascii=False, indent=2)
-    return {'text': text, 'sha': hashlib.sha256(text.encode()).hexdigest(),
-            'editable': ', '.join(editable)}
-
-
-@transaction.atomic
-def root_file(request):
-    spec = ROOT_FILES.get(request.POST.get('target'))
-    if not spec:
-        return JsonResponse({'error': 'Unknown root file.'}, status=404)
-    account = None
-    if request.POST.get('lookup') and spec[0] is User:
-        account = lookup_user(request.POST['lookup'], request.POST.get('value', ''))
-    current = root_data(*spec, account)
-    upload = request.FILES.get('file')
-    if upload is None:
-        return JsonResponse(current)
-    if current['sha'] != request.POST.get('sha'):
-        raise ValidationError('Records changed. Reopen the file before saving.')
-    model, editable, fixed = spec
-    rows = json.loads(upload.read().decode('utf-8-sig'))
-    original = json.loads(current['text'])
-    if not isinstance(rows, list) or len(rows) != len(original):
-        raise ValidationError('Keep all existing rows.')
-    for row, old in zip(rows, original):
-        if not isinstance(row, dict) or row.keys() != old.keys() or any(
-                json.dumps(row[k]) != json.dumps(old[k]) for k in ('id', *fixed)):
-            raise ValidationError('Keep row order and read-only fields unchanged.')
-        changes = {}
-        for key in editable:
-            value = row[key]
-            if type(value) is not (bool if key == 'undone' else str) and not (key == 'time' and value is None):
-                raise ValidationError(f'Invalid value for {key}.')
-            if value != old[key]:
-                if isinstance(value, str) and chr(0) in value:
-                    raise ValidationError('Invalid text.')
-                changes[key] = model._meta.get_field(key).clean(value, None)
-        if changes:
-            model.objects.filter(pk=old['id']).update(**changes)
-    return JsonResponse(root_data(*spec, account))
+from .console_tables import ROOT_FILES, list_records, lookup_user, root_file
 
 
 @transaction.atomic
@@ -242,13 +172,11 @@ def console_change(request):
     if action not in ('undo', 'redo') or not (
         document in history.PAGES or document == 'all' or re.fullmatch(r'project-[0-9]+', document)
     ):
-        return JsonResponse({'error': 'Invalid history command or page.'}, status=400)
-    entry = history.available(request.user, document, action)
+        return json_error('Invalid history command or page.')
+    entry, confirmation = history.apply_history(request, document, action)
     if not entry:
         return JsonResponse({'message': f'Nothing to {action}.'})
-    history.apply_change(request, document, action, entry.pk)
-    entry.refresh_from_db()
-    if entry.undone != (action == 'undo'):
+    if confirmation is not None:
         return JsonResponse({'message': 'Change not applied. Check for a required admin email confirmation.'})
     result = {'message': f'{"Undid" if entry.undone else "Redid"} {entry.label}.'}
     if entry.model == 'project':
@@ -256,38 +184,12 @@ def console_change(request):
     return JsonResponse(result)
 
 
-def list_records(target):
-    projects = Project.objects.all()
-    project_fields = ('id', 'title', 'status', 'is_approved', 'files_name')
-    users = User.objects.all()
-    user_fields = ('id', 'username', 'first_name', 'last_name', 'email', 'role', 'is_active')
-    collections = {
-        'projects': (projects, project_fields),
-        'pending': (projects.filter(is_approved=False), project_fields),
-        'approved': (projects.filter(is_approved=True), project_fields),
-        'repositories': (projects.filter(github_repo_id__isnull=False), ('id', 'title', 'files_name')),
-        'ideas': (Idea.objects.all(), ('id', 'description', 'created_at')),
-        'users': (users, user_fields),
-        'admins': (users.filter(role='admin'), user_fields),
-        'meetings': (ClubMeeting.objects.all(), ('id', 'title', 'date', 'time', 'description')),
-        'contacts': (Contact.objects.all(), ('id', 'name', 'role', 'email')),
-        'teams': (ProjectMember.objects.all(), ('project__title', 'name', 'role')),
-        'images': (ProjectImage.objects.all(), ('project__title', 'image')),
-        'history': (DocumentChange.objects.all(), ('id', 'user__username', 'document', 'label', 'undone', 'expires_at')),
-    }
-    if target not in collections:
-        return JsonResponse({'error': 'Unknown list.'}, status=400)
-    records, fields = collections[target]
-    return JsonResponse({'columns': fields, 'rows': list(records.order_by('pk').values_list(*fields))})
-
-
 @transaction.atomic
 def reject_pending(request, project_id):
     project = Project.objects.select_for_update().filter(pk=project_id, is_approved=False).first()
     if not project:
-        return JsonResponse({'error': 'Project is no longer pending.'}, status=409)
-    with history.change(request.user, 'admin', project, 'project rejection'):
-        project.delete()
+        return json_error('Project is no longer pending.', status=409)
+    history.delete_record(request.user, 'admin', project, 'project rejection')
     return JsonResponse({'projects': list(project_directories())})
 
 
@@ -296,7 +198,7 @@ def reject_pending(request, project_id):
 def source(request, project_id):
     if (not is_admin(request) or not settings.CONSOLE_PASSKEY
             or not constant_time_compare(request.POST.get('token', ''), console_token(request))):
-        return JsonResponse({'error': 'Open the console and enter the console passkey again.'}, status=403)
+        return json_error('Open the console and enter the console passkey again.', status=403)
     if project_id and request.POST.get('action') == 'reject':
         return reject_pending(request, project_id)
     if project_id == 0:
@@ -307,12 +209,12 @@ def source(request, project_id):
         try:
             return root_file(request)
         except ValidationError as error:
-            return JsonResponse({'error': ' '.join(error.messages)}, status=400)
+            return json_error(' '.join(error.messages))
         except (ValueError, IntegrityError, OverflowError, RecursionError):
-            return JsonResponse({'error': 'Invalid JSON or field value.'}, status=400)
+            return json_error('Invalid JSON or field value.')
     project = Project.objects.filter(pk=project_id).first()
     if not project:
-        return JsonResponse({'error': 'Project no longer exists.'}, status=404)
+        return json_error('Project no longer exists.', status=404)
     repo, name = project.github_repo_id, project.files_name
     files = RepositoryFiles(repo, name)
     if request.POST.get('action') == 'assign_member':
@@ -320,7 +222,7 @@ def source(request, project_id):
             return assign_member(project, request.POST)
         except (ValidationError, ValueError) as error:
             message = ' '.join(error.messages) if isinstance(error, ValidationError) else 'Invalid team data.'
-            return JsonResponse({'error': message}, status=400)
+            return json_error(message)
     path = request.POST.get('path', '')
     target = request.POST.get('target', '')
     upload = request.FILES.get('file')
@@ -337,29 +239,29 @@ def source(request, project_id):
                 if upload is not None:
                     return JsonResponse({'sha': sha, 'working': True})
     except (github.RepositoryError, ValueError) as error:
-        return JsonResponse({'error': str(error)}, status=400)
+        return json_error(str(error))
     except (OSError, subprocess.TimeoutExpired):
-        return JsonResponse({'error': 'Git unavailable, timed out or could not access the working copy.'}, status=503)
+        return json_error('Git unavailable, timed out or could not access the working copy.', status=503)
     if upload is not None:
         if upload.size > MAX_FILE_BYTES:
-            return JsonResponse({'error': SIZE_ERROR}, status=400)
+            return json_error(SIZE_ERROR)
         try:
             if target == 'src':
                 return JsonResponse(files.replace(path, upload, request.POST.get('sha')))
             return JsonResponse(save_local(project, target, upload, request.POST.get('original', 'null')))
         except ValidationError as error:
-            return JsonResponse({'error': ' '.join(error.messages)}, status=400)
+            return json_error(' '.join(error.messages))
         except (github.RepositoryError, csv.Error, ValueError) as error:
-            return JsonResponse({'error': str(error)}, status=400)
+            return json_error(str(error))
     if target.startswith('image:'):
         photo = project.images.filter(pk=target[6:]).first() if target[6:].isdigit() else None
         if not photo:
-            return JsonResponse({'error': 'Image not found.'}, status=404)
+            return json_error('Image not found.', status=404)
         with photo.image.open('rb') as image:
             return HttpResponse(image.read(), content_type='application/octet-stream')
     if not repo or not name:
         if path:
-            return JsonResponse({'error': 'File not found.'}, status=404)
+            return json_error('File not found.', status=404)
         return JsonResponse({'entries': []})
     try:
         if not path:
@@ -378,4 +280,4 @@ def source(request, project_id):
                 pass
         return file_response(path, data, mime or 'application/octet-stream', attachment=True)
     except github.RepositoryError as error:
-        return JsonResponse({'error': str(error)}, status=400)
+        return json_error(str(error))

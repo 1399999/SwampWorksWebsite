@@ -1,6 +1,6 @@
 """Chronological history per actor, optionally scoped to a document."""
 from contextlib import contextmanager
-from datetime import timedelta
+from swamp_works.constants import HISTORY_LIFETIME
 
 from django.db import transaction
 from django.db.models import FileField
@@ -99,7 +99,7 @@ def change(actor, document, obj, label, *, admin_only=True):
         DocumentChange.objects.create(
             user=actor, document=document, model=model._meta.model_name,
             object_id=pk, before=before, after=after, label=label,
-            admin_only=admin_only, expires_at=timezone.now() + timedelta(days=1),
+            admin_only=admin_only, expires_at=timezone.now() + HISTORY_LIFETIME,
         )
 
 
@@ -176,15 +176,33 @@ def restore(model, pk, target, inserting):
                 save_record(child, data, True)
 
 
-@require_POST
+def delete_record(actor, document, obj, label):
+    with change(actor, document, obj, label):
+        obj.delete()
+
+
+def save_form(actor, document, form, label, *, admin_only=True):
+    with change(actor, document, form.instance, label, admin_only=admin_only):
+        return form.save()
+
+
+def mark_applied(entry):
+    entry.undone = not entry.undone
+    entry.save(update_fields=['undone'])
+
+
 @transaction.atomic
-def apply_change(request, document, action, entry_id):
+def apply_history(request, document, action, entry_id=None):
+    """Return the selected change and any pending admin confirmation response.
+
+    Web forms must match the displayed entry. Console commands select the latest.
+    """
     DocumentChange.purge_expired()
     if action not in ('undo', 'redo'):
-        return redirect('landing_page:index')
+        return None, None
     entry = available(request.user, document, action)
-    if not entry or entry.pk != entry_id:
-        return redirect('landing_page:index')
+    if not entry or (entry_id is not None and entry.pk != entry_id):
+        return None, None
     undo = action == 'undo'
     target = entry.before if undo else entry.after
     previous = entry.after if undo else entry.before
@@ -199,15 +217,25 @@ def apply_change(request, document, action, entry_id):
         elif target['role'] == 'admin':
             # A role grant still needs the usual email confirmation.
             from dashboard.views import send_admin_confirmation
-            return send_admin_confirmation(request, account, entry.pk)
+            return entry, send_admin_confirmation(request, account, entry.pk)
         else:
             account.role = 'user'
             account.save(update_fields=['role'])
     else:
         restore(MODELS[entry.model], entry.object_id, target, previous is None)
-    entry.undone = undo
-    entry.save(update_fields=['undone'])
-    state = target or previous
+    mark_applied(entry)
+    return entry, None
+
+
+@require_POST
+def apply_change(request, document, action, entry_id):
+    entry, confirmation = apply_history(request, document, action, entry_id)
+    if confirmation is not None:
+        return confirmation
+    if not entry:
+        return redirect('landing_page:index')
+    target = entry.before if entry.undone else entry.after
+    state = target or entry.before or entry.after
     if document == 'all':
         marker = f'{entry.model}-{entry.object_id}'
         if entry.document == 'calendar':

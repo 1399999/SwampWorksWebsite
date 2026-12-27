@@ -69,7 +69,7 @@ class AdminVerificationTests(TestCase):
         self.assertTrue(self.client.session['is_admin'])
 
     def test_failed_delivery_and_missing_address(self):
-        with patch('accounts.email_codes.send_mail', side_effect=OSError):
+        with patch('swamp_works.notifications.send_mail', side_effect=OSError):
             self.assertContains(self.start(), 'could not send')
         self.user.email = ''
         self.user.save()

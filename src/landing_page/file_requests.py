@@ -1,6 +1,7 @@
 """HTTP-only file operations, including draft uploads and cancellation receipts."""
 from django.core import signing
 from django.core.cache import cache
+from swamp_works.responses import json_error
 from django.http import Http404, HttpResponse, JsonResponse
 from markdown_it import MarkdownIt
 
@@ -29,13 +30,13 @@ def handle_file_post(request, files):
             raise Http404
         source = request.FILES.get('file')
         if source is None or source.size > MAX_FILE_BYTES:
-            return JsonResponse({'error': f'Choose a Markdown file up to {MAX_FILE_MIB} MiB.'}, status=400)
+            return json_error(f'Choose a Markdown file up to {MAX_FILE_MIB} MiB.')
         parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
         return JsonResponse({'html': parser.render(source.read().decode('utf-8', errors='replace'))})
     if action in ('list', 'upload', 'cancel', 'read', 'download', 'rename', 'delete',
                                              'history', 'revision', 'diff', 'restore'):
         if not github.enabled() or not repo_id or not files_name:
-            return JsonResponse({'error': 'No linked GitHub repository. Reopen the project.'}, status=400)
+            return json_error('No linked GitHub repository. Reopen the project.')
         try:
             directory = request.POST.get('directory', '')
             path = request.POST.get('path', '')
@@ -43,7 +44,7 @@ def handle_file_post(request, files):
             if action == 'history':
                 page = request.POST.get('page', '1')
                 if not page.isdecimal() or len(page) > 8:
-                    return JsonResponse({'error': 'Invalid history page.'}, status=400)
+                    return json_error('Invalid history page.')
                 return JsonResponse(github.file_history(repo_id, files_name, path, page=int(page)))
             if action == 'diff':
                 return JsonResponse(github.compare_versions(repo_id, files_name, path,
@@ -67,7 +68,7 @@ def handle_file_post(request, files):
             upload_id = request.POST.get('upload_id', '')
             if (upload_id or action == 'cancel') and not (
                     len(upload_id) == 32 and all(c in '0123456789abcdef' for c in upload_id)):
-                return JsonResponse({'error': 'Invalid upload ID.'}, status=400)
+                return json_error('Invalid upload ID.')
             scope = f'upload:{request.user.pk}:{repo_id}:{upload_id}'
             if action == 'cancel':
                 receipt = request.POST.get('receipt')
@@ -75,13 +76,13 @@ def handle_file_post(request, files):
                     try:
                         filename, current, previous = signing.loads(receipt, salt=scope, max_age=86400)
                     except signing.BadSignature:
-                        return JsonResponse({'error': 'Invalid or expired upload receipt.'}, status=400)
+                        return json_error('Invalid or expired upload receipt.')
                     github.cancel_saved_upload(repo_id, files_name, filename, current, previous)
                 else:
                     cache.set(scope, True, timeout=600)
                 return JsonResponse({'cancelled': True})
             if 'file' not in request.FILES:
-                return JsonResponse({'error': 'Choose a file first.'}, status=400)
+                return json_error('Choose a file first.')
             upload = request.FILES['file']
             previous = request.POST.get('sha', '')
             result = files.save(upload, previous, directory=directory, cancel_key=scope if upload_id else None)
@@ -92,5 +93,5 @@ def handle_file_post(request, files):
                 result['receipt'] = signing.dumps([path, result['sha'], previous], salt=scope)
             return JsonResponse(result)
         except (github.RepositoryError, ValueError) as exc:
-            return JsonResponse({'error': str(exc)}, status=400)
+            return json_error(str(exc))
     return None  # The project naming form has no file action.

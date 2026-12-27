@@ -1,4 +1,4 @@
-function createConsoleNavigation({prompt, terminal, register, print, single, source, fetchSource}) {
+function createConsoleNavigation({roots, prompt, terminal, register, print, single, source, fetchSource}) {
     const pathLabel = prompt.querySelector('.path');
     const home = pathLabel.textContent;
     const projects = JSON.parse(document.getElementById('console-projects').textContent);
@@ -17,7 +17,7 @@ function createConsoleNavigation({prompt, terminal, register, print, single, sou
         return parent.children.get(name) || add(parent, name, {children: new Map()});
     }
 
-    for (const name of ['meeting', 'users', 'history', 'ideas']) {
+    for (const name of roots) {
         add(root, name, {rootFile:true, project:0, target:name});
     }
 

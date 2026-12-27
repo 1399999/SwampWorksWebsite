@@ -1,10 +1,9 @@
 """One-use email codes shared by the two passkey gates."""
 import secrets
-from datetime import timedelta
+from swamp_works.constants import CODE_ATTEMPTS, CODE_LIFETIME, CODE_RESEND_DELAY
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
+from swamp_works.notifications import send_code
 from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import F
@@ -45,12 +44,12 @@ def verify_email(request, purpose, passkey):
         records = EmailChallenge.objects.filter(user=user, purpose=purpose)
         current = records.select_for_update().first()
         active = bool(current and current.binding == binding and current.digest and
-                      current.sent_at > now - timedelta(minutes=10) and current.attempts < 5)
+                      current.sent_at > now - CODE_LIFETIME and current.attempts < CODE_ATTEMPTS)
         if 'code' in request.POST:
             if not active:
                 return page('This code is no longer valid. Start again.', True)
             code = request.POST['code'].strip()
-            attempt = records.filter(digest=current.digest, attempts__lt=5)
+            attempt = records.filter(digest=current.digest, attempts__lt=CODE_ATTEMPTS)
             if constant_time_compare(current.digest, code_hash(current.sent_at, code)):
                 if attempt.update(digest=''):
                     return None
@@ -61,19 +60,10 @@ def verify_email(request, purpose, passkey):
             return page('Incorrect code. Try again.')
         if 'resend' in request.POST and not active:
             return page('Start again to request a new code.', True)
-        if current and current.sent_at > now - timedelta(seconds=60):
+        if current and current.sent_at > now - CODE_RESEND_DELAY:
             return page('Please wait one minute between code requests.', not active)
         code = f'{secrets.randbelow(1000000):06d}'
-        try:
-            sent = send_mail(
-                f'SwampWorks | {title} verification',
-                f'Your {title.lower()} code is {code}. It expires in 10 minutes.\n\n'
-                'Enter it only on SwampWorks. Never share this code. If you did not request it, ignore this email.',
-                settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False,
-            )
-        except Exception:
-            sent = 0
-        if not sent:
+        if not send_code(user, title, code):
             return page('We could not send your code. Try again or contact a site administrator.', not active)
         EmailChallenge.objects.update_or_create(user=user, purpose=purpose, defaults={
             'binding': binding, 'digest': code_hash(now, code), 'sent_at': now, 'attempts': 0,

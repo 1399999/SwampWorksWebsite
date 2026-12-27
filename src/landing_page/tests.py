@@ -87,8 +87,8 @@ class ApprovedProjectAccessTests(TestCase):
 @override_settings(GITHUB_ORG='', GITHUB_APP_ID='', GITHUB_INSTALLATION_ID='', GITHUB_PRIVATE_KEY_PATH='')
 class ProjectFilesTests(TestCase):
     @override_settings(GITHUB_ORG='club')
-    @patch('landing_page.github._contents_options', return_value={})
-    @patch('landing_page.github.requests.get')
+    @patch('landing_page.github_client._contents_options', return_value={})
+    @patch('landing_page.github_client.requests.get')
     def test_history_pages_return_json_with_missing_commit_metadata(self, get, options):
         project = Project.objects.create(files_name='Boat', github_repo_id=123)
         url = reverse('landing_page:project_files', args=[project.pk])
@@ -105,8 +105,8 @@ class ProjectFilesTests(TestCase):
         self.assertEqual(get.call_args.kwargs['params'], {'page': 2, 'per_page': 25, 'path': 'docs/test.md'})
 
     @override_settings(GITHUB_ORG='club')
-    @patch('landing_page.github._contents_options', return_value={})
-    @patch('landing_page.github.requests')
+    @patch('landing_page.github_client._contents_options', return_value={})
+    @patch('landing_page.github_client.requests')
     def test_file_history_diff_and_restore(self, requests, options):
         from .github import compare_versions, file_history, restore_file, RepositoryError
 
@@ -124,7 +124,7 @@ class ProjectFilesTests(TestCase):
         self.assertEqual(history['commits'][0], {'date': date, 'ref': ref, 'message': 'First line'})
         self.assertEqual(requests.get.call_args.kwargs['params']['path'], path)
         response.links = {}
-        with patch('landing_page.github.read_file') as read:
+        with patch('landing_page.github_history.read_file') as read:
             read.side_effect = [(b'first\nnew\nlast\n', current), (b'first\nold\nlast\n', old)]
             diff = compare_versions(123, 'Boat', path, current, ref)
             self.assertEqual([call.args[-1] for call in read.call_args_list], [current, ref])
@@ -174,8 +174,8 @@ class ProjectFilesTests(TestCase):
         self.assertNotIn('<script>', preview)
 
     @override_settings(GITHUB_ORG='club')
-    @patch('landing_page.github._contents_options', return_value={})
-    @patch('landing_page.github.requests')
+    @patch('landing_page.github_client._contents_options', return_value={})
+    @patch('landing_page.github_client.requests')
     def test_editor_reads_nested_text_and_rejects_binary(self, requests, options):
         from .github import read_text_file, RepositoryError
 
@@ -193,8 +193,8 @@ class ProjectFilesTests(TestCase):
             read_text_file(123, 'Boat', '../other')
 
     @override_settings(GITHUB_ORG='club')
-    @patch('landing_page.github._contents_options', return_value={})
-    @patch('landing_page.github.requests')
+    @patch('landing_page.github_client._contents_options', return_value={})
+    @patch('landing_page.github_client.requests')
     def test_nested_upload_listing_and_cancel(self, requests, options):
         from .github import cancel_saved_upload, sync_files, RepositoryError
 
@@ -221,8 +221,8 @@ class ProjectFilesTests(TestCase):
         self.assertEqual(requests.delete.call_args.args[0], path)
 
     @override_settings(GITHUB_ORG='club')
-    @patch('landing_page.github._contents_options', return_value={})
-    @patch('landing_page.github.requests')
+    @patch('landing_page.github_client._contents_options', return_value={})
+    @patch('landing_page.github_client.requests')
     def test_cancel_saved_upload(self, requests, options):
         from .github import cancel_saved_upload, RepositoryError
 
@@ -262,9 +262,9 @@ class ProjectFilesTests(TestCase):
         undo.assert_called_once_with(123, 'Boat', 'a.txt', 'a' * 40, '')
 
     @override_settings(GITHUB_INSTALLATION_ID='456')
-    @patch('landing_page.github.requests.get')
+    @patch('landing_page.github_client.requests.get')
     def test_token_validation_diagnostics(self, get):
-        from .github import _token_error
+        from .github_client import _token_error
         response = Mock(status_code=422)
         response.json.return_value = {'message': 'Validation Failed', 'errors': ['Invalid repository ID']}
         get.return_value.status_code = 200
@@ -281,7 +281,7 @@ class ProjectFilesTests(TestCase):
         'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
         'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
     })
-    @patch('landing_page.views._notify_admin_of_new_project')
+    @patch('landing_page.views.notify_project')
     @patch('landing_page.github.create_repository', return_value=456)
     def test_create_repository_and_submit_for_approval(self, create, notify):
         from io import BytesIO
@@ -311,9 +311,9 @@ class ProjectFilesTests(TestCase):
 
     @override_settings(GITHUB_ORG='club', GITHUB_APP_ID='123', GITHUB_INSTALLATION_ID='456',
                        GITHUB_PRIVATE_KEY_PATH='test.pem')
-    @patch('landing_page.github.cache.add', return_value=True)
-    @patch('landing_page.github.requests.post')
-    @patch('landing_page.github.requests.get')
+    @patch('landing_page.github_repositories.cache.add', return_value=True)
+    @patch('landing_page.github_client.requests.post')
+    @patch('landing_page.github_client.requests.get')
     def test_create_private_repository_on_confirmation(self, get, post, cache_add):
         get.return_value.status_code = 200
         get.return_value.json.return_value = {'account': {'login': 'club', 'type': 'Organization'}}
@@ -330,7 +330,7 @@ class ProjectFilesTests(TestCase):
         data = {'files_name': 'MyProject', 'confirm': review.context['confirmation']}
         signer = Mock()
         signer.encode.return_value = 'app-token'
-        with patch.dict('sys.modules', jwt=signer), patch('landing_page.github.Path.read_bytes', return_value=b'key'):
+        with patch.dict('sys.modules', jwt=signer), patch('landing_page.github_client.Path.read_bytes', return_value=b'key'):
             self.assertContains(self.client.post(url, data), 'GitHub rejected')
             self.assertContains(self.client.get(url), 'Name your project files')
             self.assertRedirects(self.client.post(url, data), url)
@@ -349,8 +349,8 @@ class ProjectFilesTests(TestCase):
             self.assertEqual(sync.call_args.args[:2], (789, 'MyProject'))
 
     @override_settings(GITHUB_ORG='club', GITHUB_INSTALLATION_ID='456')
-    @patch('landing_page.github._app_token', return_value='app')
-    @patch('landing_page.github.requests')
+    @patch('landing_page.github_client._app_token', return_value='app')
+    @patch('landing_page.github_client.requests')
     def test_file_sync(self, requests, app_token):
         requests.RequestException = OSError
         self.client.force_login(get_user_model().objects.create_user(username='viewer'))
@@ -395,9 +395,9 @@ class ProjectFilesTests(TestCase):
         data['file'] = SimpleUploadedFile(entry['name'], b'new')
         self.assertEqual(self.client.post(url, data).status_code, 400)
 
-    @patch('landing_page.github.requests.get')
+    @patch('landing_page.github_client.requests.get')
     def test_personal_installation_requires_matching_owner(self, get):
-        from .github import RepositoryError, _repository_path
+        from .github_repositories import RepositoryError, _repository_path
 
         get.return_value.status_code = 200
         get.return_value.json.return_value = {'account': {'login': '123456', 'type': 'User'}}

@@ -114,8 +114,8 @@
         return args[0] ?? fallback;
     }
 
-    const collections = ['projects', 'pending', 'approved', 'repositories', 'ideas', 'users',
-        'admins', 'meetings', 'contacts', 'teams', 'images', 'history', 'pages', 'tests', 'files', 'commands'];
+    const {roots, lists} = JSON.parse(document.getElementById('console-tables').textContent);
+    const collections = [...lists, 'pages', 'tests', 'files', 'commands'];
 
     async function listRecords(args) {
         if (!args.length) return print('Available lists: ' + collections.join(', '));
@@ -151,7 +151,7 @@
         item.run = run;
     }
 
-    const nav = createConsoleNavigation({prompt, terminal, register, print, single, source, fetchSource});
+    const nav = createConsoleNavigation({roots, prompt, terminal, register, print, single, source, fetchSource});
     const {root, pages, ls, load, resolve, locationOf, readRoot} = nav;
     const files = createConsoleFiles({resolve, locationOf, readRoot, single, download, print, output, io, source, fetchSource});
     const {contents, fileAt, pickFile, edit, down, cat, table} = files;

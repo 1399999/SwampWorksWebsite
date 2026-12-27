@@ -6,7 +6,7 @@ from functools import wraps
 from django.conf import settings
 from django.core import signing
 from django.views.decorators.http import require_POST
-from django.core.mail import send_mail
+from swamp_works.notifications import notify_idea, notify_project
 from django.http import Http404
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
@@ -17,7 +17,7 @@ from . import github
 from .file_requests import handle_file_post, inline_file
 from .file_limits import MAX_FILE_BYTES
 from .file_service import INLINE_TYPES, RepositoryFiles
-from .history import calendar_url, change
+from .history import calendar_url, change, delete_record, save_form
 from .forms import (
     ProjectForm, ProjectMemberFormSet, ProjectEditForm, EditMemberFormSet,
     IdeaForm, MeetingForm, ContactForm,
@@ -35,43 +35,6 @@ def login_required_to_post(view):
     return wrapper
 
 
-def _notify_admin_of_new_project(request, project):
-    if not settings.ADMIN_EMAIL:
-        return
-
-    review_url = request.build_absolute_uri(reverse('dashboard:admin'))
-    send_mail(
-        subject='New project submitted for approval',
-        message=(
-            f"A new project was submitted and is waiting for approval.\n\n"
-            f"Title: {project.title}\n"
-            f"Description: {project.description}\n\n"
-            f"Review, edit and approve it here: {review_url}"
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[settings.ADMIN_EMAIL],
-        fail_silently=True,
-    )
-
-
-def _notify_admin_of_new_idea(request, idea):
-    if not settings.ADMIN_EMAIL:
-        return
-
-    ideas_url = request.build_absolute_uri(reverse('landing_page:ideas'))
-    send_mail(
-        subject='New project IDEA posted',
-        message=(
-            f"A new project idea was posted on the Project Ideas page.\n\n"
-            f"Idea: {idea.description}\n\n"
-            f"View all ideas here: {ideas_url}"
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[settings.ADMIN_EMAIL],
-        fail_silently=True,
-    )
-
-
 def index(request):
 
     if request.method == 'POST':
@@ -81,8 +44,7 @@ def index(request):
 
         form = MeetingForm(request.POST)
         if form.is_valid():
-            with change(request.user, 'calendar', form.instance, 'meeting creation'):
-                form.save()
+            save_form(request.user, 'calendar', form, 'meeting creation')
             return redirect(calendar_url(form.instance.date))
     else:
         form = MeetingForm()
@@ -144,8 +106,7 @@ def index(request):
 def delete_meeting(request, meeting_id):
     meeting = get_object_or_404(ClubMeeting, pk=meeting_id)
     url = calendar_url(meeting.date)
-    with change(request.user, 'calendar', meeting, 'meeting deletion'):
-        meeting.delete()
+    delete_record(request.user, 'calendar', meeting, 'meeting deletion')
     return redirect(url)
 
 
@@ -189,7 +150,7 @@ def projects(request):
                 _save_new_images(project, form.cleaned_data['new_images'])
                 member_formset.instance = project
                 member_formset.save()
-            _notify_admin_of_new_project(request, project)
+            notify_project(request, project)
             return redirect(reverse('landing_page:projects') + '?submitted=1#add-project')
     else:
         form = ProjectForm()
@@ -356,8 +317,7 @@ def approve_project(request, project_id):
 def reject_project(request, project_id):
     if request.method == 'POST':
         project = get_object_or_404(Project, pk=project_id)
-        with change(request.user, 'admin', project, 'project rejection'):
-            project.delete()
+        delete_record(request.user, 'admin', project, 'project rejection')
 
     return redirect('dashboard:admin')
 
@@ -366,8 +326,7 @@ def reject_project(request, project_id):
 def delete_project(request, project_id):
     if request.method == 'POST':
         project = get_object_or_404(Project, pk=project_id)
-        with change(request.user, 'projects', project, 'project deletion'):
-            project.delete()
+        delete_record(request.user, 'projects', project, 'project deletion')
 
     return redirect('landing_page:projects')
 
@@ -376,8 +335,7 @@ def delete_project(request, project_id):
 def delete_idea(request, idea_id):
     if request.method == 'POST':
         idea = get_object_or_404(Idea, pk=idea_id)
-        with change(request.user, 'ideas', idea, 'idea deletion'):
-            idea.delete()
+        delete_record(request.user, 'ideas', idea, 'idea deletion')
 
     return redirect('landing_page:ideas')
 
@@ -387,9 +345,8 @@ def ideas(request):
     if request.method == 'POST':
         form = IdeaForm(request.POST)
         if form.is_valid():
-            with change(request.user, 'ideas', form.instance, 'idea submission', admin_only=False):
-                idea = form.save()
-            _notify_admin_of_new_idea(request, idea)
+            idea = save_form(request.user, 'ideas', form, 'idea submission', admin_only=False)
+            notify_idea(request, idea)
             return redirect('landing_page:ideas')
     else:
         form = IdeaForm()
@@ -407,8 +364,7 @@ def contact(request):
 
         form = ContactForm(request.POST)
         if form.is_valid():
-            with change(request.user, 'contact', form.instance, 'contact creation'):
-                form.save()
+            save_form(request.user, 'contact', form, 'contact creation')
             return redirect('landing_page:contact')
     else:
         form = ContactForm()
@@ -424,8 +380,7 @@ def contact(request):
 def delete_contact(request, contact_id):
     if request.method == 'POST':
         person = get_object_or_404(Contact, pk=contact_id)
-        with change(request.user, 'contact', person, 'contact deletion'):
-            person.delete()
+        delete_record(request.user, 'contact', person, 'contact deletion')
 
     return redirect('landing_page:contact')
 
@@ -437,8 +392,7 @@ def edit_contact(request, contact_id):
     if request.method == 'POST':
         form = ContactForm(request.POST, instance=person)
         if form.is_valid():
-            with change(request.user, 'contact', form.instance, 'contact edit'):
-                form.save()
+            save_form(request.user, 'contact', form, 'contact edit')
             return redirect('landing_page:contact')
     else:
         form = ContactForm(instance=person)

@@ -1,5 +1,5 @@
 from django.core.cache import cache
-from django.http import JsonResponse
+from swamp_works.responses import json_error
 
 RUN_LOCK = 'admin-checks-running'
 FILE_PAGES = {'landing_page:project_files', 'landing_page:new_project_files'}
@@ -31,4 +31,4 @@ class TestRunMiddleware:
         if request.method in ('GET', 'HEAD', 'OPTIONS'):
             if name != 'accounts:logout' and not (name in FILE_PAGES and 'view' in request.GET):
                 return None
-        return JsonResponse({'error': 'Only navigation is available while tests run.'}, status=423)
+        return json_error('Only navigation is available while tests run.', status=423)

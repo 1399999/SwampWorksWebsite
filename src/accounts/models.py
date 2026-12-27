@@ -1,11 +1,9 @@
-from datetime import timedelta
+from swamp_works.constants import ADMIN_TOKEN_LIFETIME
 
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.utils import timezone
 
-# how long an emailed "become an admin" link stays valid
-ADMIN_TOKEN_LIFETIME = timedelta(hours=48)
 
 
 class User(AbstractUser):

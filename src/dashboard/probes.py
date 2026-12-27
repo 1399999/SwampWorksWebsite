@@ -137,7 +137,7 @@ class Scenarios(TestCase):
         self.member.refresh_from_db()
 
     def test_promotion(self):
-        with patch('dashboard.views.send_mail', side_effect=OSError):
+        with patch('swamp_works.notifications.send_mail', side_effect=OSError):
             self.promote()
             self.assertFalse(self.member.admin_confirmation_pending)
         self.promote()
@@ -238,7 +238,7 @@ class Scenarios(TestCase):
             self.assertTrue(form.non_form_errors())
 
     def test_notification(self):
-        views._notify_admin_of_new_project(RequestFactory().get('/'), Project(title='Test'))
+        views.notify_project(RequestFactory().get('/'), Project(title='Test'))
         self.assertIn(url('dashboard:admin'), mail.outbox[-1].body)
         self.assertEqual(mail.outbox[-1].to, [settings.ADMIN_EMAIL])
 

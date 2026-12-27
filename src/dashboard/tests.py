@@ -312,8 +312,8 @@ class ConsoleDirectoryTests(TestCase):
         self.assertEqual(self.client.post(self.url, {'token':token}).status_code, 403)
         tree.assert_not_called()
 
-    @patch('landing_page.github._contents_options', return_value={})
-    @patch('landing_page.github.requests.get')
+    @patch('landing_page.github_client._contents_options', return_value={})
+    @patch('landing_page.github_client.requests.get')
     def test_source_is_read_only(self, get, options):
         from unittest.mock import Mock
         self.project.files_name = 'Boat'
