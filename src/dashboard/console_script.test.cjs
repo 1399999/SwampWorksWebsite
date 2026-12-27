@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(require.resolve('./static/dashboard/console.js'), 'utf8');
+const template = fs.readFileSync(require.resolve('./templates/dashboard/console.html'), 'utf8');
+const source = [...template.matchAll(/static 'dashboard\/(console[\w-]*\.js)'/g)]
+    .map(([, file]) => fs.readFileSync(require.resolve('./static/dashboard/' + file), 'utf8')).join('\n');
 
 function consolePage(script) {
     class Element {
@@ -29,6 +31,7 @@ function consolePage(script) {
     document.createElement = () => new Element();
     document.documentElement = {scrollHeight:10};
     get('console-sections').textContent = '[{"key":"one","title":"First","count":1}]';
+    get('console-commands').textContent = JSON.stringify(require('./console_commands.json'));
     get('git-usage').textContent = '{}';
     get('console-projects').textContent = JSON.stringify([{
         id:1, name:'Boat Club', files:{about:script}, team:[], images:[], linked:true,
@@ -93,4 +96,27 @@ test('Ctrl+C stops the remaining commands', async () => {
     const lines = await page.submit('run');
     assert.equal(lines.at(-1), 'Script cancelled.');
     assert.ok(!lines.includes('$ pwd'));
+});
+
+test('catalog supplies help for every command form and Tab completion', async () => {
+    const page = consolePage('');
+    for (const group of Object.values(require('./console_commands.json'))) {
+        for (const [usage, description] of group) {
+            const lines = await page.submit('help ' + usage.split(' ')[0]);
+            assert.ok(lines.includes('Usage: ' + usage), usage);
+            assert.ok(lines.includes(description), usage);
+        }
+    }
+    const input = page.document.getElementById('command');
+    input.value = 'rej';
+    input.keydown({key:'Tab', preventDefault(){}});
+    assert.equal(input.value, 'reject ');
+});
+
+test('navigation and file commands share the current project', async () => {
+    const page = consolePage('Project information');
+    await page.submit('pushd "Boat Club"');
+    assert.ok((await page.submit('cat about')).includes('Project information'));
+    await page.submit('popd');
+    assert.equal((await page.submit('pwd')).at(-1), '~');
 });

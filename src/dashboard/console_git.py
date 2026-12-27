@@ -12,6 +12,7 @@ from pathlib import Path
 from django.conf import settings
 
 from landing_page import github
+from landing_page.file_limits import check_size
 
 # Help and completion use the same inventory as the dispatcher.
 USAGE = {
@@ -284,8 +285,9 @@ def file_contents(root, path, upload=None, sha=None):
     file = root / path
     if not file.is_file() or file.is_symlink() or not file.resolve().is_relative_to(root.resolve()):
         raise Error('File unavailable in working copy.')
-    if file.stat().st_size > 10 * 1024 * 1024 or upload and upload.size > 10 * 1024 * 1024:
-        raise Error('File exceeds 10 MiB.')
+    check_size(file.stat().st_size, Error)
+    if upload:
+        check_size(upload.size, Error)
     data = file.read_bytes()
     version = hashlib.sha256(data).hexdigest()
     if upload is not None:

@@ -1,4 +1,4 @@
-function setupFileEditor({repo, read, save, refresh, preview, inlineUrl}) {
+function setupFileEditor({repo, maxFileBytes, read, save, refresh, preview, inlineUrl}) {
     const dialog = document.getElementById('file-editor');
     const control = name => document.getElementById('editor-' + name);
     const text = control('text');
@@ -102,7 +102,7 @@ function setupFileEditor({repo, read, save, refresh, preview, inlineUrl}) {
                 const snapshot = s.value;
                 const content = s.bom + snapshot.replace(/\n/g, s.eol);
                 const file = new File([content], s.entry.name, {type: 'text/plain'});
-                if (file.size > 10 * 1024 * 1024) throw new Error('File exceeds 10 MiB.');
+                if (file.size > maxFileBytes) throw new Error('File exceeds 10 MiB.');
                 message('Saving to GitHub…');
                 const result = await save(s.path, file, s.sha);
                 if (!result.sha) throw new Error('GitHub did not confirm the save.');

@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 import requests
 from django.conf import settings
+
+from .file_limits import check_size
 from django.core.cache import cache
 
 
@@ -279,8 +281,7 @@ def read_file(repo_id, name, path, ref='', *, allow_github=False):
         item = response.json()
         if not isinstance(item, dict) or item.get('type') != 'file' or item.get('submodule_git_url'):
             raise RepositoryError('Only regular files can be opened.')
-        if item['size'] > 10 * 1024 * 1024:
-            raise RepositoryError('Files up to 10 MiB can be opened.')
+        check_size(item['size'], RepositoryError)
         sha = item['sha']
         # Larger files have metadata only in the Contents response.
         if item.get('encoding') != 'base64':
@@ -327,8 +328,7 @@ def sync_files(repo_id, name, upload=None, sha='', *, cancel_key=None, directory
     if not repo_id or not valid_name(name):
         raise RepositoryError('This project has no verified GitHub repository.')
     if upload is not None:
-        if upload.size > 10 * 1024 * 1024:
-            raise RepositoryError('Select a file of 10 MiB or less.')
+        check_size(upload.size, RepositoryError)
         if (upload.name.lower() in {'.git', '.github', '.', '..'} or
                 re.search(r'[\\/\x00-\x1f]', upload.name)):
             raise RepositoryError('Invalid file name.')

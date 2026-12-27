@@ -14,7 +14,8 @@ from django.conf import settings
 from django.template.loader import render_to_string
 from django.test import RequestFactory
 
-from landing_page.views import INLINE_TYPES
+from landing_page.file_limits import MAX_FILE_BYTES
+from landing_page.file_service import INLINE_TYPES
 
 
 def browser_checks(root, names, progress):
@@ -28,18 +29,22 @@ def browser_checks(root, names, progress):
         return unavailable
     page = render_to_string('landing_page/project_files.html',
                             {'sync_enabled': True, 'files_name': 'Demo', 'project_id': 1,
-                             'inline_extensions': list(INLINE_TYPES)},
+                             'max_file_bytes': MAX_FILE_BYTES, 'inline_extensions': list(INLINE_TYPES)},
                             request=RequestFactory().get('/'))
     scripts = settings.BASE_DIR/'landing_page/static/landing_page/js'
+    # Inline the manager assets in the same order as the production template.
+    assets = re.findall(r'<script src="[^"]*/landing_page/js/((?:file[s]?-|version-history)[\w-]*\.js)', page)
+    css = (scripts.parent/'css/project-files.css').read_text(encoding='utf8')
+    page = page.replace('</head>', '<style>' + css + '</style></head>')
     page = re.sub(r'<script[^>]+src="[^"]+"[^>]*></script>', '', page)
     policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">"""
     page = page.replace('<head>', '<head>' + policy)
     def script(source):
         return '<script>' + source + '</script>'
     prelude = script('window.sendProgress = window.fetch.bind(window, location.href); window.fetch = async () => Response.json({files:[]});')
-    for name in ['file-editor', 'version-history']:
-        prelude += script((scripts/(name+'.js')).read_text(encoding='utf8'))
-    page = page.replace('<script>', prelude + '<script>', 1)
+    for name in assets:
+        prelude += script((scripts/name).read_text(encoding='utf8'))
+    page = page.replace('</body>', prelude + '</body>', 1)
     fixture = '<form id="document-history"></form>'
     fixture += script((scripts/'document-history.js').read_text(encoding='utf8'))
     fixture += script('window.requested = ' + json.dumps(sorted(names)) + ';\n' +

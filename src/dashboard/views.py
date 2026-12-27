@@ -8,6 +8,8 @@ from django.db import transaction
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+
+from accounts.permissions import admin_required
 from django.core.mail import send_mail
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
@@ -22,6 +24,7 @@ from accounts.forms import CustomUserCreationForm
 from landing_page.history import available, change
 from landing_page.models import Project
 from .checklist import SECTIONS
+from .console_docs import GROUPS
 from .console_git import USAGE as GIT_USAGE
 from .console import console_token, project_directories
 from .testing import reports
@@ -38,9 +41,8 @@ def index(request):
 @never_cache
 @sensitive_post_parameters('passkey', 'code')
 @login_required
+@admin_required()
 def admin_console(request):
-    if not request.session.get('is_admin'):
-        return redirect('accounts:admin_login')
     key = settings.CONSOLE_PASSKEY
     configured = bool(key.strip()) and not constant_time_compare(key, settings.ADMIN_PASSKEY or '')
     message = ''
@@ -63,18 +65,14 @@ def render_console(request):
     sections = [{'key': key, 'title': title, 'count': len(rows)}
                 for key, (title, rows) in SECTIONS.items()]
     return render(request, 'dashboard/console.html', {
-        'version': 76, 'sections': sections, 'console_token': console_token(request),
-        'projects': list(project_directories()), 'git_usage': GIT_USAGE,
+        'version': 77, 'sections': sections, 'console_token': console_token(request),
+        'projects': list(project_directories()), 'git_usage': GIT_USAGE, 'command_groups': GROUPS,
     })
 
 
 @login_required
+@admin_required()
 def admin_index(request):
-
-    #only users who passed the admin passkey check can view this
-    if not request.session.get('is_admin'):
-        return redirect('accounts:admin_login')
-
     if request.method == 'POST':
         form = CustomUserCreationForm(request.POST)
         if form.is_valid():
@@ -93,12 +91,8 @@ def admin_index(request):
     })
 
 @login_required
+@admin_required()
 def admin_delete_user(request, user_id):
-
-    #only users who passed the admin passkey check can do this
-    if not request.session.get('is_admin'):
-        return redirect('accounts:admin_login')
-
     if request.method == 'POST':
         user_to_delete = get_object_or_404(User, pk=user_id, delete_after__isnull=True)
 
@@ -115,12 +109,8 @@ def _hash_token(token):
 
 
 @login_required
+@admin_required()
 def request_admin_role(request, user_id):
-
-    #only users who passed the admin passkey check can do this
-    if not request.session.get('is_admin'):
-        return redirect('accounts:admin_login')
-
     if request.method == 'POST':
         target = get_object_or_404(User, pk=user_id, delete_after__isnull=True)
 
@@ -179,12 +169,8 @@ def send_admin_confirmation(request, target, change_id=None):
 
 
 @login_required
+@admin_required()
 def make_regular_user(request, user_id):
-
-    #only users who passed the admin passkey check can do this
-    if not request.session.get('is_admin'):
-        return redirect('accounts:admin_login')
-
     if request.method == 'POST':
         target = get_object_or_404(User, pk=user_id, delete_after__isnull=True)
 

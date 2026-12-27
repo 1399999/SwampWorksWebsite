@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 
 from PIL import Image
 
+from accounts.permissions import is_admin
 from django.conf import settings
 from django import forms
 from django.core.exceptions import ValidationError
@@ -17,7 +18,6 @@ from django.db import IntegrityError, transaction
 from django.core.serializers.json import DjangoJSONEncoder
 from django.urls import reverse
 from django.http import HttpResponse, JsonResponse
-from django.utils.http import content_disposition_header
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -26,7 +26,8 @@ from landing_page import github, history
 from landing_page.forms import MEMBER_ROLE_CHOICES, user_name_choices
 from accounts.models import User
 from landing_page.models import Project, ClubMeeting, Idea, DocumentChange, Contact, ProjectMember, ProjectImage
-from landing_page.views import INLINE_TYPES
+from landing_page.file_service import INLINE_TYPES, RepositoryFiles, file_response
+from landing_page.file_limits import MAX_FILE_BYTES, SIZE_ERROR
 from . import console_git
 
 
@@ -293,7 +294,7 @@ def reject_pending(request, project_id):
 @never_cache
 @require_POST
 def source(request, project_id):
-    if (not request.session.get('is_admin') or not settings.CONSOLE_PASSKEY
+    if (not is_admin(request) or not settings.CONSOLE_PASSKEY
             or not constant_time_compare(request.POST.get('token', ''), console_token(request))):
         return JsonResponse({'error': 'Open the console and enter the console passkey again.'}, status=403)
     if project_id and request.POST.get('action') == 'reject':
@@ -313,6 +314,7 @@ def source(request, project_id):
     if not project:
         return JsonResponse({'error': 'Project no longer exists.'}, status=404)
     repo, name = project.github_repo_id, project.files_name
+    files = RepositoryFiles(repo, name)
     if request.POST.get('action') == 'assign_member':
         try:
             return assign_member(project, request.POST)
@@ -339,19 +341,11 @@ def source(request, project_id):
     except (OSError, subprocess.TimeoutExpired):
         return JsonResponse({'error': 'Git unavailable, timed out or could not access the working copy.'}, status=503)
     if upload is not None:
-        if upload.size > 10 * 1024 * 1024:
-            return JsonResponse({'error': 'File exceeds 10 MiB.'}, status=400)
+        if upload.size > MAX_FILE_BYTES:
+            return JsonResponse({'error': SIZE_ERROR}, status=400)
         try:
             if target == 'src':
-                github.validate_directory(path)
-                directory, _, filename = path.rpartition('/')
-                sha = request.POST.get('sha')
-                if not filename or not sha:
-                    raise ValidationError('Missing file or version.')
-                upload.name = filename
-                if upload.name != filename:
-                    raise ValidationError('Invalid filename.')
-                return JsonResponse(github.sync_files(repo, name, upload, sha, directory=directory))
+                return JsonResponse(files.replace(path, upload, request.POST.get('sha')))
             return JsonResponse(save_local(project, target, upload, request.POST.get('original', 'null')))
         except ValidationError as error:
             return JsonResponse({'error': ' '.join(error.messages)}, status=400)
@@ -369,9 +363,9 @@ def source(request, project_id):
         return JsonResponse({'entries': []})
     try:
         if not path:
-            return JsonResponse({'entries': github.console_tree(repo, name)})
+            return JsonResponse({'entries': files.entries(recursive=True)})
         if not working:
-            data, sha = github.read_file(repo, name, path, allow_github=True)
+            data, sha = files.read(path, allow_github=True)
         if request.POST.get('raw'):
             return HttpResponse(data, content_type='application/octet-stream', headers={'X-File-Sha': sha})
         mime = INLINE_TYPES.get(PurePosixPath(path).suffix[1:].lower())
@@ -382,9 +376,6 @@ def source(request, project_id):
                 return JsonResponse({'text': data.decode('utf-8-sig')})
             except UnicodeDecodeError:
                 pass
-        response = HttpResponse(data, content_type=mime or 'application/octet-stream')
-        response['Content-Disposition'] = content_disposition_header(True, PurePosixPath(path).name)
-        response['X-Content-Type-Options'] = 'nosniff'
-        return response
+        return file_response(path, data, mime or 'application/octet-stream', attachment=True)
     except github.RepositoryError as error:
         return JsonResponse({'error': str(error)}, status=400)

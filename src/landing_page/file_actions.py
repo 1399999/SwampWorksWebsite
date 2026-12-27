@@ -8,7 +8,9 @@ from zipfile import ZipFile
 
 import requests
 from django.conf import settings
-from django.http import FileResponse, JsonResponse
+from django.http import JsonResponse
+
+from .file_service import file_response
 
 from .github import RepositoryError, _contents_options, valid_name, validate_directory
 
@@ -50,7 +52,7 @@ def _download(api, tree, paths, name):
                             continue
                         archive.writestr(path, base64.b64decode(api('/git/blobs/' + entry['sha'])['content']))
         output.seek(0)
-        return FileResponse(output, as_attachment=True, filename=filename, content_type='application/octet-stream')
+        return file_response(filename, output, 'application/octet-stream', attachment=True)
     except Exception:
         output.close()
         raise

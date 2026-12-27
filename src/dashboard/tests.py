@@ -33,8 +33,9 @@ class AdminTestingTests(TestCase):
         self.assertEqual(saved['Content-Disposition'], 'attachment; filename="SwampWorks-Console-Docs.html"')
         self.assertNotContains(saved, 'data-token=')
         self.assertNotContains(saved, '<script src=')
-        script = (Path(__file__).parent / 'static/dashboard/console.js').read_text(encoding='utf8')
-        commands = set(re.findall(r"register\('([\w-]+)", script)) | {'undo', 'redo'}
+        script = '\n'.join(p.read_text(encoding='utf8') for p in
+                           (Path(__file__).parent / 'static/dashboard').glob('console*.js'))
+        commands = set(re.findall(r"register\('([\w-]+)", script))
         self.assertEqual(commands, {usage.split()[0] for group in GROUPS.values() for usage, _, _ in group})
         for response in (page, saved):
             for name in USAGE:

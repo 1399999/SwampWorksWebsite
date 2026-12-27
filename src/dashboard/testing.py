@@ -13,6 +13,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 
+from accounts.permissions import is_admin
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
@@ -118,7 +119,7 @@ def claim(marker):
 @login_required
 @require_POST
 def run_checks(request):
-    if not request.session.get('is_admin'):
+    if not is_admin(request):
         return JsonResponse({'error': 'Admin access required.'}, status=403)
     section = request.POST.get('section')
     if section != 'all' and section not in SECTIONS:

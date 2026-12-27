@@ -55,10 +55,15 @@
             outline: none;
         }
     </style>
-    <script defer src="{% static 'dashboard/console.js' %}?v=console-17"></script>
+    <script defer src="{% static 'dashboard/console-navigation.js' %}?v=console-18"></script>
+    <script defer src="{% static 'dashboard/console-files.js' %}?v=console-18"></script>
+    <script defer src="{% static 'dashboard/console-scripts.js' %}?v=console-18"></script>
+    <script defer src="{% static 'dashboard/console-git.js' %}?v=console-18"></script>
+    <script defer src="{% static 'dashboard/console.js' %}?v=console-18"></script>
 </head>
 <body>
     {{ sections|json_script:"console-sections" }}
+    {{ command_groups|json_script:"console-commands" }}
     {{ git_usage|json_script:"git-usage" }}
     {{ projects|json_script:"console-projects" }}
     <main data-docs="{% url 'dashboard:console_docs' %}" data-calendar="{% url 'landing_page:about' %}" data-projects="{% url 'landing_page:projects' %}"
