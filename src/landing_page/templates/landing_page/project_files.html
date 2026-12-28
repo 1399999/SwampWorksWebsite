@@ -1,11 +1,11 @@
 {% extends 'landing_page/base.html' %}
-{% load static %}
+{% load assets static %}
 
 {% block navbar %}{% endblock %}
 {% block footer %}{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'landing_page/css/project-files.css' %}">
+<link rel="stylesheet" href="{% versioned_static 'landing_page/css/project-files.css' %}">
 <main id="file-manager" data-sync="{{ sync_enabled|yesno:'true,false' }}" data-max-bytes="{{ max_file_bytes|stringformat:'d' }}" class="p-2 p-sm-3">
     <header class="d-flex flex-wrap align-items-center gap-2 gap-sm-3 mb-3">
     {% if project_id %}
@@ -182,14 +182,14 @@
     </template>
 </main>
 {{ inline_extensions|json_script:"inline-extensions" }}
-<script src="{% static 'landing_page/js/file-editor.js' %}?v=3"></script>
-<script src="{% static 'landing_page/js/version-history.js' %}?v=6"></script>
-<script src="{% static 'landing_page/js/files-core.js' %}"></script>
-<script src="{% static 'landing_page/js/files-table.js' %}"></script>
-<script src="{% static 'landing_page/js/files-create.js' %}"></script>
-<script src="{% static 'landing_page/js/files-search.js' %}"></script>
-<script src="{% static 'landing_page/js/files-navigation.js' %}"></script>
-<script src="{% static 'landing_page/js/files-uploads.js' %}"></script>
-<script src="{% static 'landing_page/js/files-menu.js' %}"></script>
-<script src="{% static 'landing_page/js/files-main.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/file-editor.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/version-history.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-core.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-table.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-create.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-search.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-navigation.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-uploads.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-menu.js' %}"></script>
+<script src="{% versioned_static 'landing_page/js/files-main.js' %}"></script>
 {% endblock content %}

@@ -1,4 +1,4 @@
-{% load static %}
+{% load assets static %}
 <aside id="test-progress" hidden class="fixed-bottom shadow-lg border-top text-dark"
        style="background-color:var(--bs-secondary-bg); z-index:1030" aria-label="Test progress"
        data-user="{{ request.user.pk }}" data-url="{% url 'dashboard:run_checks' %}">
@@ -29,4 +29,4 @@
     a[data-test-locked] { text-decoration: none; }
     label:has([data-test-locked]) { cursor: not-allowed; }
 </style>
-<script defer src="{% static 'dashboard/testing.js' %}?v=console-4"></script>
+<script defer src="{% versioned_static 'dashboard/testing.js' %}"></script>

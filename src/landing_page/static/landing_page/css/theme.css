@@ -70,3 +70,9 @@
 /* Optional: Uncomment if you want .text-primary utilities to match the readable link shade.
 .text-primary { color: #009e35 !important; }
 */
+
+/* Team rows: faded rows sit below the real ones and fade out toward the bottom */
+.team-row { transition: opacity 0.25s ease; }
+.team-row.is-faded { opacity: var(--fade, 0.4); }
+.team-row.is-faded:hover,
+.team-row.is-faded:focus-within { opacity: 1; }

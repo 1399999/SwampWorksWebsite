@@ -1,6 +1,8 @@
 """Run only the predefined admin checks in a disposable process."""
 import contextlib
 import inspect
+import pkgutil
+from importlib import import_module
 import json
 import os
 import socket
@@ -53,9 +55,11 @@ def run(section, root, progress):
     names = list(dict.fromkeys(name for key, (_, rows) in SECTIONS.items() if section in ('all', key)
              for _, spec in rows for name in spec.split('+')))
     cases = {}
-    for module in (tests, probes):
+    modules = (import_module(info.name) for package in (tests, probes)
+               for info in pkgutil.iter_modules(package.__path__, package.__name__ + '.'))
+    for module in modules:
         for _, cls in inspect.getmembers(module, inspect.isclass):
-            if issubclass(cls, TestCase):
+            if cls.__module__ == module.__name__ and issubclass(cls, TestCase):
                 for method in unittest.defaultTestLoader.getTestCaseNames(cls):
                     cases[method[5:]] = cls(method)
     outcomes = {}

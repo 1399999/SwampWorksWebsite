@@ -23,6 +23,7 @@ from accounts.forms import CustomUserCreationForm
 from landing_page.history import available, change, mark_applied, save_form
 from landing_page.models import Project
 from .checklist import SECTIONS
+from .version import main_commit_count
 from .console_docs import GROUPS
 from .console_git import USAGE as GIT_USAGE
 from .console import console_token, project_directories
@@ -65,7 +66,7 @@ def render_console(request):
     sections = [{'key': key, 'title': title, 'count': len(rows)}
                 for key, (title, rows) in SECTIONS.items()]
     return render(request, 'dashboard/console.html', {
-        'version': 78, 'sections': sections, 'console_token': console_token(request),
+        'version': main_commit_count(), 'sections': sections, 'console_token': console_token(request),
         'projects': list(project_directories()), 'git_usage': GIT_USAGE, 'command_groups': GROUPS,
         'console_tables': {'roots': list(ROOT_FILES), 'lists': list(record_tables())},
     })

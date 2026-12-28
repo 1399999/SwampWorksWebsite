@@ -1,0 +1,14 @@
+<section class="mb-5">
+    <h2 data-history-target="{{ status }}" class="display-6 mb-4">{{ heading }}</h2>
+    {% if projects %}
+        <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
+            {% for project in projects %}
+                <div class="col">
+                    {% include 'partials/project_card.html' %}
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="text-secondary">{{ empty_message }}</p>
+    {% endif %}
+</section>

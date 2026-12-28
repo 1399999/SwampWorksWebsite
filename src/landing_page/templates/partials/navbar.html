@@ -1,4 +1,4 @@
-{% load static bootstrap_extras %}
+{% load assets static bootstrap_extras %}
 {% document_history request as history %}
 <nav class="navbar navbar-expand-lg bg-white border-bottom">
     <div class="container">
@@ -43,7 +43,7 @@
                         {% include 'partials/history_button.html' with action='undo' entry=history.global_undo key='Z' global_history=True %}
                         {% include 'partials/history_button.html' with action='redo' entry=history.global_redo key='Y' global_history=True %}
                     </form>
-                    <script defer src="{% static 'landing_page/js/document-history.js' %}"></script>
+                    <script defer src="{% versioned_static 'landing_page/js/document-history.js' %}"></script>
                     <span class="navbar-text fw-semibold text-dark">{{ user.get_full_name|default:user.username }}</span>
                     <a href="{% url 'accounts:admin_login' %}" class="nav-link d-flex align-items-center gap-2">
                         {% if request.session.is_admin %}
